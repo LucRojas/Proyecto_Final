@@ -1,0 +1,22 @@
+{
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/**",
+    "/home/luciano/esp-32/v5.3.1/esp-idf/components/**",
+    "/home/luciano/.espressif/tools/xtensa-esp-elf/esp-13.2.0_20240530/xtensa-esp-elf/xtensa-esp-elf/include/**"
+  ],
+  "C_Cpp.intelliSenseMode": "linux-gcc-x64",
+  "C_Cpp.errorSquiggles": "Enabled",
+  "files.associations": {
+    "inttypes.h": "c",
+    "esp_log.h": "c",
+    "esp_partition.h": "c",
+    "drv_flash.h": "c",
+    "stdint.h": "c",
+    "stddef.h": "c",
+    "esp_err.h": "c",
+    "string.h": "c",
+    "stdio.h": "c"
+  },
+  "idf.flashType": "UART",
+  "idf.port": "/dev/ttyUSB0"
+}
