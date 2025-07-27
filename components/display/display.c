@@ -1,53 +1,98 @@
-/************************************************************************************************
- * @file adc.c
- * @brief Implementación del módulo Display.
- *
- * Este archivo contiene la implementación de las funciones declaradas en `display.h`
- * para la configuración y manejo de una pantalla OLED en un microcontrolador ESP32.
- * Incluye la inicialización de la pantalla SSD1603.
- * 
- * @author Luciano Rojas
- * @date 19/02/2025
- * @version V1.00
- ************************************************************************************************/
 #include "display.h"
+#include "drv_flash.h"
+#include "esp_log.h"
+#include "freertos/semphr.h"
+#include "drv_i2c.h"
+
+#define TEST_OFFSET 0x1000  // Offset dentro de la partición 'storage'
+#define TAG "Display"
 
 // Objeto del display
 u8g2_t u8g2;
-// Configurar los parámetros del display
+// Parámetros del display (incluye mutex)
 display_parameters_t display_params;
 
-void display_init() {
-    // Configuración del hardware I2C
-    u8g2_esp32_hal_t u8g2_esp32_hal = U8G2_ESP32_HAL_DEFAULT;
-    u8g2_esp32_hal.sda = PIN_SDA;
-    u8g2_esp32_hal.scl = PIN_SCL;
-    u8g2_esp32_hal_init(u8g2_esp32_hal);
+// Semáforo externo para sincronizar inicio (declarado en main.c)
+extern SemaphoreHandle_t display_ready_sem;
 
-    // Configuración del display SSD1306
+/**
+ * @brief Inicializa el display OLED.
+ */
+void display_init(void){
+    
+    // Setup del display
     u8g2_Setup_ssd1306_i2c_128x64_noname_f(
-        &u8g2, 
-        U8G2_R0, 
-        u8g2_esp32_i2c_byte_cb, 
+        &u8g2,
+        U8G2_R0,
+        u8g2_esp32_i2c_byte_cb,
         u8g2_esp32_gpio_and_delay_cb
     );
 
     // Dirección I2C del display
-    u8x8_SetI2CAddress(&u8g2.u8x8, 0x78);
+    u8x8_SetI2CAddress(&u8g2.u8x8, 0x78);  // 0x3C << 1
 
-    //Semaforo para actualizar display
+    // Crear mutex
     display_params.display_mutex = xSemaphoreCreateMutex();
 
-    // Inicialización y encendido del display
+    // Inicializar display
     u8g2_InitDisplay(&u8g2);
-    u8g2_SetPowerSave(&u8g2, 0); // Desactivar modo de ahorro de energía
+    u8g2_SetPowerSave(&u8g2, 0);
+
+    ESP_LOGI(TAG, "Display inicializado correctamente");
 }
 
-void task_display_init(void* pvParameters) {
+/**
+ * @brief Tarea de inicialización del display.
+ *
+ * @param pvParameters Parámetros de la tarea.
+ */
+void task_display_init(void* pvParameters){
     display_init();
-    vTaskDelete(NULL); 
+    // Señal de que el display está listo
+    xSemaphoreGive(display_ready_sem);
+    vTaskDelete(NULL);
 }
 
-void task_display_print(void* pvParameters) {
+/**
+ * @brief Tarea para actualizar y mostrar información en el display.
+ *
+ * @param pvParameters Parámetros de la tarea.
+ */
+void task_display_print(void* pvParameters){
+    // Esperar a que la inicialización esté lista
+    xSemaphoreTake(display_ready_sem, portMAX_DELAY);
 
+    flash_data_t data;
+    char buffer[32];
+
+    while (1) {
+        // Leer de flash
+        drv_flash_read(TEST_OFFSET, &data, sizeof(data));
+
+        // Mostrar datos anteriores
+        if (xSemaphoreTake(display_params.display_mutex, portMAX_DELAY)) {
+            u8g2_ClearBuffer(&u8g2);
+            u8g2_SetFont(&u8g2, u8g2_font_ncenB08_tr);
+            snprintf(buffer, sizeof(buffer), "Antes: %d/%d", data.contador, data.estado);
+            u8g2_DrawStr(&u8g2, 0, 10, buffer);
+            u8g2_SendBuffer(&u8g2);
+            xSemaphoreGive(display_params.display_mutex);
+        }
+
+        // Actualizar y escribir
+        data.contador++;
+        drv_flash_write(TEST_OFFSET, &data, sizeof(data));
+
+        // Mostrar actualizado
+        if (xSemaphoreTake(display_params.display_mutex, portMAX_DELAY)) {
+            u8g2_ClearBuffer(&u8g2);
+            u8g2_SetFont(&u8g2, u8g2_font_ncenB08_tr);
+            snprintf(buffer, sizeof(buffer), "Ahora: %d/%d", data.contador, data.estado);
+            u8g2_DrawStr(&u8g2, 0, 10, buffer);
+            u8g2_SendBuffer(&u8g2);
+            xSemaphoreGive(display_params.display_mutex);
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
 }
