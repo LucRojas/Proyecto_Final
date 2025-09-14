@@ -1,35 +1,81 @@
 /**
- * @file i2c.h
- * 
- * @brief Definiciones para la configuración y manejo de la comunicación I2C.
+ * @file drv_i2c.h
+ * @brief Driver para la configuración y manejo del bus I2C (ESP-IDF v5.x).
+ *
+ * Este módulo inicializa y gestiona el bus I2C, ofreciendo funciones
+ * de lectura y escritura para otros dispositivos (ej. sensores, displays).
  *
  * @author Luciano Rojas
- * @date 2025-07
+ * @date 2025-09
  */
+
+#pragma once
+
+#include <stdio.h>
+#include <stdint.h>
+#include <stddef.h>
+#include "esp_err.h"
+#include "driver/i2c_master.h"
 
 #ifndef DRV_I2C_H
 #define DRV_I2C_H
 
-/*******************************************
- *      INCLUDES
- ******************************************/
- 
-#include "driver/i2c.h"
-#include "esp_err.h"
+// --------------------------------------------------------------------------
+// Definiciones
+// --------------------------------------------------------------------------
 
-/*******************************************
- *      DEFINES
- ******************************************/
+#define I2C_MASTER_PORT     I2C_NUM_0
+#define I2C_MASTER_SDA_IO   GPIO_NUM_21
+#define I2C_MASTER_SCL_IO   GPIO_NUM_22
+#define I2C_MASTER_FREQ_HZ  100000  // 100kHz
 
-#define I2C_MASTER_PORT I2C_NUM_0
-#define I2C_MASTER_SCL  GPIO_NUM_22
-#define I2C_MASTER_SDA  GPIO_NUM_21
-#define I2C_MASTER_FREQ 100000  // 100kHz
+// --------------------------------------------------------------------------
+// Funciones
+// --------------------------------------------------------------------------
 
-/*******************************************
- *      FUNCIONES
- ******************************************/
+/**
+ * @brief Inicializa el bus I2C en modo master.
+ *
+ * @return esp_err_t ESP_OK si la inicialización fue exitosa.
+ */
 esp_err_t drv_i2c_init(void);
+
+/**
+ * @brief Escribe datos a un dispositivo en el bus I2C.
+ *
+ * @param addr Dirección de 7 bits del dispositivo.
+ * @param data Puntero al buffer de datos a enviar.
+ * @param len  Cantidad de bytes a enviar.
+ * @return esp_err_t ESP_OK en éxito, error de lo contrario.
+ */
+esp_err_t drv_i2c_write(uint8_t addr, const uint8_t *data, size_t len);
+
+/**
+ * @brief Lee datos desde un dispositivo en el bus I2C.
+ *
+ * @param addr Dirección de 7 bits del dispositivo.
+ * @param data Puntero al buffer donde se almacenarán los datos leídos.
+ * @param len  Cantidad de bytes a leer.
+ * @return esp_err_t ESP_OK en éxito, error de lo contrario.
+ */
+esp_err_t drv_i2c_read(uint8_t addr, uint8_t *data, size_t len);
+
+/**
+ * @brief Escribe y luego lee en una misma transacción (útil para registros).
+ *
+ * @param addr Dirección de 7 bits del dispositivo.
+ * @param reg  Registro inicial a leer.
+ * @param data Buffer para los datos leídos.
+ * @param len  Cantidad de bytes a leer.
+ * @return esp_err_t ESP_OK en éxito, error de lo contrario.
+ */
+esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t len);
+
+/**
+ * @brief Task de inicializacion i2c.
+ * 
+ * @param pvParameters Parámetros de la tarea.
+ */
 void task_drv_i2c_init(void* pvParameters);
 
 #endif

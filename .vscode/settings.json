@@ -23,7 +23,8 @@
     "task.h": "c",
     "drv_i2c.h": "c",
     "u8g2_esp32_hal.h": "c",
-    "math.h": "c"
+    "math.h": "c",
+    "freertos.h": "c"
   },
   "idf.flashType": "UART",
   "idf.port": "/dev/ttyUSB0"

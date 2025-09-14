@@ -1,8 +1,9 @@
 #include "display.h"
-#include "drv_flash.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "drv_i2c.h"
+#include "drv_flash.h"
 
 #define TEST_OFFSET 0x1000  // Offset dentro de la partición 'storage'
 #define TAG "Display"
