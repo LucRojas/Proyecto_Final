@@ -14,7 +14,7 @@
  *      INCLUDES
  ******************************************/
 #include "u8g2.h"
-#include "u8g2_esp32_hal.h"
+#include "drv_u8g2.h"
  #include "freertos/queue.h"
 #include <stdio.h>
 #include <math.h>

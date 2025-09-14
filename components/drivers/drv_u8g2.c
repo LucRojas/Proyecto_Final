@@ -6,18 +6,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "u8g2_esp32_hal.h"
+#include "drv_u8g2.h"
 #include "drv_i2c.h"
 
 static const char *TAG = "u8g2_hal";
 
-static u8g2_esp32_hal_t u8g2_esp32_hal;
+static drv_u8g2_t drv_u8g2;
 
 /**
  * @brief Inicializa el HAL de U8G2 con los pines definidos.
  */
-void u8g2_esp32_hal_init(u8g2_esp32_hal_t u8g2_esp32_hal_param) {
-    u8g2_esp32_hal = u8g2_esp32_hal_param;
+void drv_u8g2_init(drv_u8g2_t drv_u8g2_param) {
+    drv_u8g2 = drv_u8g2_param;
 }
 
 /**
@@ -64,9 +64,9 @@ uint8_t u8g2_esp32_gpio_and_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int,
     switch(msg) {
         case U8X8_MSG_GPIO_AND_DELAY_INIT: {
             uint64_t bitmask = 0;
-            if (u8g2_esp32_hal.dc != GPIO_NUM_NC)    bitmask |= (1ull << u8g2_esp32_hal.dc);
-            if (u8g2_esp32_hal.reset != GPIO_NUM_NC) bitmask |= (1ull << u8g2_esp32_hal.reset);
-            if (u8g2_esp32_hal.cs != GPIO_NUM_NC)    bitmask |= (1ull << u8g2_esp32_hal.cs);
+            if (drv_u8g2.dc != GPIO_NUM_NC)    bitmask |= (1ull << drv_u8g2.dc);
+            if (drv_u8g2.reset != GPIO_NUM_NC) bitmask |= (1ull << drv_u8g2.reset);
+            if (drv_u8g2.cs != GPIO_NUM_NC)    bitmask |= (1ull << drv_u8g2.cs);
 
             if (bitmask) {
                 gpio_config_t gpioConfig = {
@@ -82,26 +82,26 @@ uint8_t u8g2_esp32_gpio_and_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int,
         }
 
         case U8X8_MSG_GPIO_RESET:
-            if (u8g2_esp32_hal.reset != GPIO_NUM_NC) {
-                gpio_set_level(u8g2_esp32_hal.reset, arg_int);
+            if (drv_u8g2.reset != GPIO_NUM_NC) {
+                gpio_set_level(drv_u8g2.reset, arg_int);
             }
             break;
 
         case U8X8_MSG_GPIO_CS:
-            if (u8g2_esp32_hal.cs != GPIO_NUM_NC) {
-                gpio_set_level(u8g2_esp32_hal.cs, arg_int);
+            if (drv_u8g2.cs != GPIO_NUM_NC) {
+                gpio_set_level(drv_u8g2.cs, arg_int);
             }
             break;
 
         case U8X8_MSG_GPIO_I2C_CLOCK:
-            if (u8g2_esp32_hal.clk != GPIO_NUM_NC) {
-                gpio_set_level(u8g2_esp32_hal.clk, arg_int);
+            if (drv_u8g2.clk != GPIO_NUM_NC) {
+                gpio_set_level(drv_u8g2.clk, arg_int);
             }
             break;
 
         case U8X8_MSG_GPIO_I2C_DATA:
-            if (u8g2_esp32_hal.sda != GPIO_NUM_NC) {
-                gpio_set_level(u8g2_esp32_hal.sda, arg_int);
+            if (drv_u8g2.sda != GPIO_NUM_NC) {
+                gpio_set_level(drv_u8g2.sda, arg_int);
             }
             break;
 
