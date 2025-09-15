@@ -26,7 +26,8 @@
     "math.h": "c",
     "freertos.h": "c",
     "queue.h": "c",
-    "spi_master.h": "c"
+    "spi_master.h": "c",
+    "u8g2.h": "c"
   },
   "idf.flashType": "UART",
   "idf.port": "/dev/ttyUSB0"

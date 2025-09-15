@@ -23,8 +23,6 @@ void app_main(void)
     display_ready_sem = xSemaphoreCreateBinary();
 
     // Inicializar display (tarea separada)
-    //xTaskCreate(task_display_init, "display_init", 8192, NULL, 5, NULL);
+    xTaskCreate(task_app_display_init, "display_init", 8192, NULL, 5, NULL);
 
-    // Ejecutar tarea de impresión en pantalla
-    //xTaskCreate(task_display_print, "display_print", 8192, NULL, 5, NULL);
 }

@@ -3,7 +3,7 @@
  * @brief Implementación del driver de bajo nivel para el display SSD1306.
  *
  * Este archivo implementa las funciones de inicialización y control
- * básicas para el OLED SSD1306, utilizando la librería U8G2 y el driver I2C.
+ * básicas para el OLED SSD1306, utilizando la librería U8G2.
  *
  * @author Luciano Rojas
  * @date 2025-09

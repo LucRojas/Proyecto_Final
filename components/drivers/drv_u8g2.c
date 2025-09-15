@@ -1,8 +1,18 @@
+/**
+ * @file drv_u8g2.c
+ * @brief Implementación del HAL de U8G2 para ESP32.
+ *
+ * Este archivo contiene la inicialización de pines y callbacks
+ * necesarios para que la librería U8G2 funcione correctamente
+ * sobre ESP32 con I2C o SPI.
+ *
+ * @author Luciano Rojas
+ * @date 2025-09
+ */
+
 #include <stdio.h>
 #include <string.h>
-
 #include "esp_log.h"
-
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -11,18 +21,14 @@
 
 static const char *TAG = "u8g2_hal";
 
+/** Estructura global que mantiene la configuración de pines del display */
 static drv_u8g2_t drv_u8g2;
 
-/**
- * @brief Inicializa el HAL de U8G2 con los pines definidos.
- */
+
 void drv_u8g2_init(drv_u8g2_t drv_u8g2_param) {
     drv_u8g2 = drv_u8g2_param;
 }
 
-/**
- * @brief Callback de U8G2 para comunicación I2C.
- */
 uint8_t u8g2_esp32_i2c_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr) {
     static uint8_t buffer[32];
     static uint8_t index = 0;
@@ -57,9 +63,6 @@ uint8_t u8g2_esp32_i2c_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void 
     }
 }
 
-/**
- * @brief Callback de U8G2 para GPIOs y delay.
- */
 uint8_t u8g2_esp32_gpio_and_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr) {
     switch(msg) {
         case U8X8_MSG_GPIO_AND_DELAY_INIT: {

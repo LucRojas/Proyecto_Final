@@ -5,10 +5,11 @@
  * Contiene funciones de alto nivel para mostrar mensajes y datos
  * en el OLED, utilizando el driver drv_ssd1306.
  *
- * @author Luciano
+ * @author Luciano Rojas
  * @date 2025-09
  */
 
+#include "freertos/FreeRTOS.h"
 #include "app_display.h"
 #include "drv_ssd1306.h"
 #include "u8g2.h"
@@ -41,4 +42,10 @@ void app_display_show_value(const char *label, int value)
     u8g2_SetFont(u8g2, u8g2_font_6x10_tr);
     u8g2_DrawStr(u8g2, 5, 20, buffer);
     drv_ssd1306_update();
+}
+
+void task_app_display_init(void* pvParameters){
+    app_display_init();
+    app_display_welcome();
+    vTaskDelete(NULL);
 }

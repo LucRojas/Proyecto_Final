@@ -2,7 +2,8 @@
  * @file drv_flash.c
  * @brief Implementación del driver para operaciones de memoria flash.
  *
- * Este archivo implementa las funciones y tipos para interactuar con la memoria flash.
+ * Este archivo implementa las funciones y tipos para interactuar con
+ * la memoria flash.
  * 
  * @author Luciano Rojas
  * @date 21/06/2025
