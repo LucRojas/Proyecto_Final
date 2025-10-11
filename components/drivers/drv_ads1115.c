@@ -1,0 +1,147 @@
+/**
+ * @file drv_ads1115.c
+ * @brief Implementación del driver del ADC ADS1115 usando drv_i2c (ESP-IDF v5.x).
+ *
+ * Este módulo proporciona funciones básicas para inicializar, configurar
+ * y leer valores desde el ADC ADS1115 mediante el bus I2C.
+ *
+ * @author
+ *      Luciano Rojas
+ * @date
+ *      2025-10
+ */
+
+#include "drv_ads1115.h"
+#include "drv_i2c.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "string.h"
+
+static const char *TAG = "DRV_ADS1115";
+
+/*******************************************
+ *      FUNCIONES PRIVADAS
+ ******************************************/
+
+static inline uint16_t drv_ads1115_swap16(uint16_t val)
+{
+    return (val << 8) | (val >> 8);
+}
+
+/*******************************************
+ *      FUNCIONES PÚBLICAS
+ ******************************************/
+
+/**
+ * @brief Escribe un valor de 16 bits en un registro del ADS1115.
+ */
+esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
+{
+    uint8_t data[3];
+    data[0] = reg;
+    value = drv_ads1115_swap16(value);
+    memcpy(&data[1], &value, 2);
+
+    return drv_i2c_write(ADS1115_I2C_ADDRESS, data, sizeof(data));
+}
+
+/**
+ * @brief Lee un valor de 16 bits desde un registro del ADS1115.
+ */
+esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
+{
+    uint8_t data[2];
+    esp_err_t ret = drv_i2c_write_read(ADS1115_I2C_ADDRESS, reg, data, sizeof(data));
+
+    if (ret == ESP_OK)
+    {
+        *value = drv_ads1115_swap16(*(uint16_t *)data);
+    }
+
+    return ret;
+}
+
+/**
+ * @brief Inicializa el ADS1115 con configuración por defecto.
+ */
+esp_err_t drv_ads1115_init(void)
+{
+    uint16_t config = ADS1115_OS_SINGLE |
+                      ADS1115_MUX_AIN0_GND |
+                      ADS1115_PGA_4_096V |
+                      ADS1115_MODE_SINGLESHOT |
+                      ADS1115_DR_128SPS |
+                      ADS1115_COMP_DISABLE;
+
+    esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
+
+    if (ret == ESP_OK)
+        ESP_LOGI(TAG, "ADS1115 inicializado (AIN0, ±4.096V, single-shot, 128SPS)");
+    else
+        ESP_LOGE(TAG, "Error inicializando ADS1115: %s", esp_err_to_name(ret));
+
+    return ret;
+}
+
+/**
+ * @brief Inicia una conversión en un canal determinado.
+ * @param channel Canal de entrada (0–3)
+ * @param pga Configuración de ganancia (ADS1115_PGA_x)
+ */
+esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
+{
+    uint16_t mux;
+
+    switch (channel)
+    {
+    case 0:
+        mux = ADS1115_MUX_AIN0_GND;
+        break;
+    case 1:
+        mux = ADS1115_MUX_AIN1_GND;
+        break;
+    case 2:
+        mux = ADS1115_MUX_AIN2_GND;
+        break;
+    case 3:
+        mux = ADS1115_MUX_AIN3_GND;
+        break;
+    default:
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint16_t config = ADS1115_OS_SINGLE | mux | pga |
+                      ADS1115_MODE_SINGLESHOT |
+                      ADS1115_DR_128SPS |
+                      ADS1115_COMP_DISABLE;
+
+    return drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
+}
+
+/**
+ * @brief Lee el resultado de la última conversión.
+ * @param raw Valor crudo (ADC)
+ * @param voltage Valor convertido en voltaje
+ * @param vref Rango de referencia (por ejemplo, 4.096)
+ */
+esp_err_t drv_ads1115_read_single(int16_t *raw, float *voltage, float vref)
+{
+    uint16_t value;
+    esp_err_t ret = drv_ads1115_read_register(ADS1115_REG_CONVERSION, &value);
+    if (ret != ESP_OK)
+        return ret;
+
+    *raw = (int16_t)value;
+    *voltage = ((float)(*raw) * vref) / 32768.0f;
+    return ESP_OK;
+}
+
+/**
+ * @brief Tarea de inicialización para el ADS1115.
+ */
+void task_drv_ads1115_init(void *pvParameters)
+{
+    drv_ads1115_init();
+    vTaskDelete(NULL);
+}
