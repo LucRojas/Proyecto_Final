@@ -7,6 +7,7 @@
 #include "app_display.h"
 #include "drv_ads1115.h"
 #include "sens_ds18b20.h"
+#include "sens_turb0189.h"
 #include "drv_i2c.h"
 #include <stdint.h>
 
@@ -38,5 +39,8 @@ void app_main(void)
 
     // Crear task de lectura periódica de temperatura
     xTaskCreate(task_sens_ds18b20_read, "ds18b20_read", 3072, NULL, 5, NULL);
+
+    xTaskCreate(task_sens_turb0189_read, "turb0189_read", 3072, NULL, 5, NULL);
+    
 
 }

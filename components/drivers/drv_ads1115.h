@@ -69,6 +69,9 @@
 // Comparator (bits 4–0)
 #define ADS1115_COMP_DISABLE     0x0003
 
+// Sensores
+#define SENS_TURB0189   ADS1115_MUX_AIN0_GND
+
 /*******************************************
  *      FUNCIONES
  ******************************************/
