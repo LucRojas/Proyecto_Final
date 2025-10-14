@@ -13,6 +13,8 @@
  *      INCLUDES
  ******************************************/
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include <stdint.h>
 
 /*******************************************
@@ -71,6 +73,9 @@
 
 // Sensores
 #define SENS_TURB0189   ADS1115_MUX_AIN0_GND
+#define SENS_TDS        ADS1115_MUX_AIN1_GND
+
+extern SemaphoreHandle_t xSemaphoreADS1115;
 
 /*******************************************
  *      FUNCIONES

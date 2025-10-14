@@ -8,6 +8,7 @@
 #include "drv_ads1115.h"
 #include "sens_ds18b20.h"
 #include "sens_turb0189.h"
+#include "sens_TDS.h"
 #include "drv_i2c.h"
 #include <stdint.h>
 
@@ -27,7 +28,7 @@ void app_main(void)
 
     // Crear semáforo binario
     display_ready_sem = xSemaphoreCreateBinary();
-    sensor_ready_sem = xSemaphoreCreateBinary(); 
+    sensor_ready_sem = xSemaphoreCreateBinary();
 
     // Inicializar display (tarea separada)
     xTaskCreate(task_app_display_init, "display_init", 8192, NULL, 5, NULL);
@@ -42,5 +43,6 @@ void app_main(void)
 
     xTaskCreate(task_sens_turb0189_read, "turb0189_read", 3072, NULL, 5, NULL);
     
+    xTaskCreate(task_sens_TDS_read, "TDS_read", 3072, NULL, 5, NULL);
 
 }

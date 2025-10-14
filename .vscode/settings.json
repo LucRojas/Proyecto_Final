@@ -33,7 +33,9 @@
     "gpio.h": "c",
     "onewire_types.h": "c",
     "onewire_bus_impl_rmt.h": "c",
-    "stdlib.h": "c"
+    "stdlib.h": "c",
+    "sens_turb0189.h": "c",
+    "drv_ads1115.h": "c"
   },
   "idf.flashType": "UART",
   "idf.port": "/dev/ttyUSB0"

@@ -16,22 +16,18 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "string.h"
 
 static const char *TAG = "DRV_ADS1115";
 
-/*******************************************
- *      FUNCIONES PRIVADAS
- ******************************************/
+// Semáforo global para acceso al ADS1115
+SemaphoreHandle_t xSemaphoreADS1115 = NULL;
 
 static inline uint16_t drv_ads1115_swap16(uint16_t val)
 {
     return (val << 8) | (val >> 8);
 }
-
-/*******************************************
- *      FUNCIONES PÚBLICAS
- ******************************************/
 
 /**
  * @brief Escribe un valor de 16 bits en un registro del ADS1115.
@@ -42,7 +38,6 @@ esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
     data[0] = reg;
     value = drv_ads1115_swap16(value);
     memcpy(&data[1], &value, 2);
-
     return drv_i2c_write(ADS1115_I2C_ADDRESS, data, sizeof(data));
 }
 
@@ -53,12 +48,8 @@ esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
 {
     uint8_t data[2];
     esp_err_t ret = drv_i2c_write_read(ADS1115_I2C_ADDRESS, reg, data, sizeof(data));
-
     if (ret == ESP_OK)
-    {
         *value = drv_ads1115_swap16(*(uint16_t *)data);
-    }
-
     return ret;
 }
 
@@ -67,6 +58,16 @@ esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
  */
 esp_err_t drv_ads1115_init(void)
 {
+    if (xSemaphoreADS1115 == NULL)
+    {
+        xSemaphoreADS1115 = xSemaphoreCreateMutex();
+        if (!xSemaphoreADS1115) {
+            ESP_LOGE(TAG, "Error creando semáforo ADS1115");
+            return ESP_FAIL;
+        }
+        ESP_LOGI(TAG, "Semáforo ADS1115 creado");
+    }
+
     uint16_t config = ADS1115_OS_SINGLE |
                       ADS1115_MUX_AIN0_GND |
                       ADS1115_PGA_4_096V |
@@ -75,7 +76,6 @@ esp_err_t drv_ads1115_init(void)
                       ADS1115_COMP_DISABLE;
 
     esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
-
     if (ret == ESP_OK)
         ESP_LOGI(TAG, "ADS1115 inicializado (AIN0, ±4.096V, single-shot, 128SPS)");
     else
@@ -91,24 +91,21 @@ esp_err_t drv_ads1115_init(void)
  */
 esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
 {
-    uint16_t mux;
+    if (xSemaphoreADS1115 == NULL)
+        return ESP_ERR_INVALID_STATE;
 
+    xSemaphoreTake(xSemaphoreADS1115, portMAX_DELAY);
+
+    uint16_t mux;
     switch (channel)
     {
-    case 0:
-        mux = ADS1115_MUX_AIN0_GND;
-        break;
-    case 1:
-        mux = ADS1115_MUX_AIN1_GND;
-        break;
-    case 2:
-        mux = ADS1115_MUX_AIN2_GND;
-        break;
-    case 3:
-        mux = ADS1115_MUX_AIN3_GND;
-        break;
-    default:
-        return ESP_ERR_INVALID_ARG;
+        case 0: mux = ADS1115_MUX_AIN0_GND; break;
+        case 1: mux = ADS1115_MUX_AIN1_GND; break;
+        case 2: mux = ADS1115_MUX_AIN2_GND; break;
+        case 3: mux = ADS1115_MUX_AIN3_GND; break;
+        default:
+            xSemaphoreGive(xSemaphoreADS1115);
+            return ESP_ERR_INVALID_ARG;
     }
 
     uint16_t config = ADS1115_OS_SINGLE | mux | pga |
@@ -116,7 +113,18 @@ esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
                       ADS1115_DR_128SPS |
                       ADS1115_COMP_DISABLE;
 
-    return drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
+    esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
+
+    // Esperar a que la conversión termine
+    uint16_t cfg_read;
+    if (ret == ESP_OK) {
+        do {
+            drv_ads1115_read_register(ADS1115_REG_CONFIG, &cfg_read);
+        } while ((cfg_read & ADS1115_OS_SINGLE) == 0);
+    }
+
+    xSemaphoreGive(xSemaphoreADS1115);
+    return ret;
 }
 
 /**
@@ -127,14 +135,21 @@ esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
  */
 esp_err_t drv_ads1115_read_single(int16_t *raw, float *voltage, float vref)
 {
+    if (!xSemaphoreADS1115)
+        return ESP_ERR_INVALID_STATE;
+
+    xSemaphoreTake(xSemaphoreADS1115, portMAX_DELAY);
+
     uint16_t value;
     esp_err_t ret = drv_ads1115_read_register(ADS1115_REG_CONVERSION, &value);
-    if (ret != ESP_OK)
-        return ret;
 
-    *raw = (int16_t)value;
-    *voltage = ((float)(*raw) * vref) / 32768.0f;
-    return ESP_OK;
+    if (ret == ESP_OK) {
+        *raw = (int16_t)value;
+        *voltage = ((float)(*raw) * vref) / 32768.0f;
+    }
+
+    xSemaphoreGive(xSemaphoreADS1115);
+    return ret;
 }
 
 /**
