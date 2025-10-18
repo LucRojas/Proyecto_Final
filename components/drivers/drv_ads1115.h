@@ -74,6 +74,7 @@
 // Sensores
 #define SENS_TURB0189   ADS1115_MUX_AIN0_GND
 #define SENS_TDS        ADS1115_MUX_AIN1_GND
+#define SENS_PH4502     ADS1115_MUX_AIN2_GND   
 
 extern SemaphoreHandle_t xSemaphoreADS1115;
 
