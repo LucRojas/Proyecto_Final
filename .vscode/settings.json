@@ -38,5 +38,10 @@
     "drv_ads1115.h": "c"
   },
   "idf.flashType": "UART",
-  "idf.port": "/dev/ttyUSB0"
+  "idf.port": "/dev/ttyUSB0",
+  "idf.customExtraVars": {},
+  "idf.currentSetup": "/home/luciano/.espressif/v5.3.5/esp-idf",
+  "idf.openOcdConfigs": [
+    "board/esp32-wrover-kit-3.3v.cfg"
+  ]
 }
