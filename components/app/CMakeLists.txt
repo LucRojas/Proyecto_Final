@@ -8,6 +8,7 @@ idf_component_register(
         "tasks/task_sensor.c"
         "tasks/task_display.c"
         "tasks/task_power.c"
+        "tasks/task_connect.c"
 
         "display/app_display.c"
 

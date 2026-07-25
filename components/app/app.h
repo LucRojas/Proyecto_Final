@@ -13,7 +13,7 @@ extern "C" {
 #include <stdbool.h>
 
 /* =========================
- *         FUNCTIONS
+ *         FUNCIONES
  * ========================= */
 
 /**
