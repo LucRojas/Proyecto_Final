@@ -1,6 +1,7 @@
 ## IDF Component Manager Manifest File
 dependencies:
-  espressif/ds18b20: "*"
+  espressif/ds18b20: "0.2.0"
+  espressif/onewire_bus: "1.0.4"
   ## Required IDF version
   idf:
     version: ">=4.1.0"

@@ -34,3 +34,15 @@ void task_sens_TDS_read(void *pvParameters)
         vTaskDelay(200);
     }
 }
+
+esp_err_t sens_TDS_read_voltage(float *voltage)
+{
+    int16_t adc_raw = 0;
+
+    esp_err_t err = drv_ads1115_start_single(1, ADS1115_PGA_2_048V);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return drv_ads1115_read_single(&adc_raw, voltage, 4.096f);
+}

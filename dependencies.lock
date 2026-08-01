@@ -17,7 +17,7 @@ dependencies:
       require: private
       version: '>=5.0'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 1.0.4
   idf:
@@ -26,7 +26,8 @@ dependencies:
     version: 5.3.5
 direct_dependencies:
 - espressif/ds18b20
+- espressif/onewire_bus
 - idf
-manifest_hash: 9539da3647ab25ab7d757ff5253596ee28fd73752129909310c739ce5a4d9c20
+manifest_hash: 4fb90bf2a451ea37b21069ad70806bb330815ad09be11b7132e6ef864a9335fe
 target: esp32
 version: 2.0.0

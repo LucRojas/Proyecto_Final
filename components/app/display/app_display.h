@@ -19,6 +19,7 @@
 // Includes
 // --------------------------------------------------------------------------
 #include <stdint.h>
+#include "app_shared.h"
 
 // --------------------------------------------------------------------------
 // Funciones
@@ -40,6 +41,13 @@ void app_display_welcome(void);
  * @param value Valor entero a mostrar.
  */
 void app_display_show_value(const char *label, int value);
+
+/**
+ * @brief Muestra las cuatro magnitudes medidas por task_sensor.
+ *
+ * @param data Datos de sensores a mostrar.
+ */
+void app_display_show_sensors(const sensor_data_t *data);
 
 /**
  * @brief Task de inicialización de display.

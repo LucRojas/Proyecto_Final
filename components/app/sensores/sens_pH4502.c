@@ -21,7 +21,7 @@ void task_sens_pH4502_read(void *pvParameters)
         esp_err_t err;
 
         // Solicita conversión single-shot
-        err = drv_ads1115_start_single(SENS_PH4502, ADS1115_PGA_4_096V);
+        err = drv_ads1115_start_single(2, ADS1115_PGA_4_096V);
         vTaskDelay(pdMS_TO_TICKS(10)); // tiempo de conversión (~8 ms @128SPS)
 
         if (err == ESP_OK) {
@@ -53,4 +53,23 @@ float sens_pH4502_voltaje_to_pH(float voltaje)
     if (ph < 0.0f) ph = 0.0f;
     if (ph > 14.0f) ph = 14.0f;
     return ph;
+}
+
+esp_err_t sens_pH4502_read(float *ph)
+{
+    int16_t adc_raw = 0;
+    float voltaje = 0.0f;
+
+    esp_err_t err = drv_ads1115_start_single(2, ADS1115_PGA_4_096V);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = drv_ads1115_read_single(&adc_raw, &voltaje, 4.096f);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    *ph = sens_pH4502_voltaje_to_pH(voltaje);
+    return ESP_OK;
 }

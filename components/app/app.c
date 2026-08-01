@@ -1,51 +1,46 @@
-#include <stdio.h>
-#include "freertos/FreeRTOS.h"
+#include "app.h"
+#include "app_shared.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
-#include "esp_log.h"
 #include "drv_flash.h"
-#include "app_display.h"
-#include "drv_ads1115.h"
-#include "sens_ds18b20.h"
-#include "sens_turb0189.h"
-#include "sens_pH4502.h"
-#include "sens_TDS.h"
 #include "drv_i2c.h"
-#include <stdint.h>
+#include "task_system.h"
+#include "task_sensor.h"
+#include "task_display.h"
+#include "task_power.h"
+#include "task_connect.h"
 
-// Semáforo para indicar que el display está inicializado
-SemaphoreHandle_t display_ready_sem;
-SemaphoreHandle_t sensor_ready_sem; 
+#define TASK_SYSTEM_STACK  4096
+#define TASK_SYSTEM_PRIO   6
+#define TASK_SENSOR_STACK  4096
+#define TASK_SENSOR_PRIO   5
+#define TASK_DISPLAY_STACK 4096
+#define TASK_DISPLAY_PRIO  4
+#define TASK_POWER_STACK   3072
+#define TASK_POWER_PRIO    3
+#define TASK_CONNECT_STACK 3072
+#define TASK_CONNECT_PRIO  3
 
-void app_main(void)
+QueueHandle_t sensor_data_queue;
+QueueHandle_t power_event_queue;
+EventGroupHandle_t system_state_event_group;
+
+/* Vestigio de sens_ds18b20.c (task_sens_ds18b20_init/_read); se elimina en el paso 2. */
+SemaphoreHandle_t sensor_ready_sem;
+
+void app_init(void)
 {
-    // Inicializar flash
     drv_flash_init();
+    drv_i2c_init();
 
-    xTaskCreate(task_drv_i2c_init, "i2c_init", 4096, NULL, 6, NULL);
-
-    sens_ds18b20_set_config(GPIO_NUM_4, 12);
-
-
-    // Crear semáforo binario
-    display_ready_sem = xSemaphoreCreateBinary();
+    sensor_data_queue = xQueueCreate(1, sizeof(sensor_data_t));
+    power_event_queue = xQueueCreate(1, sizeof(power_event_t));
+    system_state_event_group = xEventGroupCreate();
     sensor_ready_sem = xSemaphoreCreateBinary();
 
-    // Inicializar display (tarea separada)
-    xTaskCreate(task_app_display_init, "display_init", 8192, NULL, 5, NULL);
-
-    xTaskCreate(task_drv_ads1115_init, "adc_init", 8192, NULL, 5, NULL);
-
-    // Inicializar sensor (task se auto-elimina después)
-    xTaskCreate(task_sens_ds18b20_init, "ds18b20_init", 3072, NULL, 5, NULL);
-
-    // Crear task de lectura periódica de temperatura
-    xTaskCreate(task_sens_ds18b20_read, "ds18b20_read", 3072, NULL, 5, NULL);
-
-    xTaskCreate(task_sens_turb0189_read, "turb0189_read", 3072, NULL, 5, NULL);
-    
-    xTaskCreate(task_sens_TDS_read, "TDS_read", 3072, NULL, 5, NULL);
-
-    xTaskCreate(task_sens_pH4502_read, "pH4502_read", 3072, NULL, 5, NULL);
-
+    xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
+    xTaskCreate(task_sensor, "task_sensor", TASK_SENSOR_STACK, NULL, TASK_SENSOR_PRIO, NULL);
+    xTaskCreate(task_display, "task_display", TASK_DISPLAY_STACK, NULL, TASK_DISPLAY_PRIO, NULL);
+    xTaskCreate(task_power, "task_power", TASK_POWER_STACK, NULL, TASK_POWER_PRIO, NULL);
+    xTaskCreate(task_connect, "task_connect", TASK_CONNECT_STACK, NULL, TASK_CONNECT_PRIO, NULL);
 }

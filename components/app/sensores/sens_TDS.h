@@ -22,6 +22,14 @@ extern "C" {
  */
 void task_sens_TDS_read(void *pvParameters);
 
+/**
+ * @brief Realiza una única lectura de voltaje del sensor de TDS.
+ *
+ * @param voltage Puntero donde se almacenará el voltaje leído
+ * @return esp_err_t ESP_OK si la lectura fue correcta
+ */
+esp_err_t sens_TDS_read_voltage(float *voltage);
+
 #ifdef __cplusplus
 }
 #endif
