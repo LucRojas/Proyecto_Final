@@ -38,6 +38,14 @@ typedef struct {
 } power_event_t;
 
 /**
+ * @brief Mensaje publicado por task_connect con el estado de conectividad WiFi.
+ */
+typedef struct {
+    bool conectado;
+    bool aprovisionando;
+} connect_event_t;
+
+/**
  * @brief Estados posibles de la máquina de estados principal (task_system).
  */
 typedef enum {
@@ -53,6 +61,7 @@ typedef enum {
 
 extern QueueHandle_t sensor_data_queue;
 extern QueueHandle_t power_event_queue;
+extern QueueHandle_t connect_event_queue;
 extern EventGroupHandle_t system_state_event_group;
 
 #ifdef __cplusplus

@@ -22,11 +22,12 @@
 #define TASK_DISPLAY_PRIO  4
 #define TASK_POWER_STACK   3072
 #define TASK_POWER_PRIO    3
-#define TASK_CONNECT_STACK 3072
+#define TASK_CONNECT_STACK 4096
 #define TASK_CONNECT_PRIO  3
 
 QueueHandle_t sensor_data_queue;
 QueueHandle_t power_event_queue;
+QueueHandle_t connect_event_queue;
 EventGroupHandle_t system_state_event_group;
 
 void app_init(void)
@@ -36,6 +37,7 @@ void app_init(void)
 
     sensor_data_queue = xQueueCreate(1, sizeof(sensor_data_t));
     power_event_queue = xQueueCreate(1, sizeof(power_event_t));
+    connect_event_queue = xQueueCreate(1, sizeof(connect_event_t));
     system_state_event_group = xEventGroupCreate();
 
     xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
