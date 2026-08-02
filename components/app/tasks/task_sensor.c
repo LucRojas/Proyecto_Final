@@ -1,13 +1,17 @@
 #include "task_sensor.h"
 #include "app_shared.h"
 #include "drv_ads1115.h"
-#include "sens_ds18b20.h"
-#include "sens_pH4502.h"
-#include "sens_TDS.h"
-#include "sens_turb0189.h"
+#include "drv_ds18b20.h"
 #include "esp_log.h"
 
 #define TASK_SENSOR_PERIOD_MS 2000
+
+#define SENSOR_CHANNEL_TURBIDEZ 0
+#define SENSOR_CHANNEL_TDS      1
+#define SENSOR_CHANNEL_PH       2
+
+#define PH4_VOLTAGE 3.00f /* Voltaje medido en pH 4.0 */
+#define PH7_VOLTAGE 2.50f /* Voltaje medido en pH 7.0 */
 
 static const char *TAG = "TASK_SENSOR";
 
@@ -20,7 +24,7 @@ typedef enum {
 
 static sensor_state_t state;
 static sensor_data_t working;
-static sens_ds18b20_handle_t g_ds18b20_handle;
+static drv_ds18b20_handle_t g_ds18b20_handle;
 
 static void sensor_init(void)
 {
@@ -28,15 +32,37 @@ static void sensor_init(void)
 
     drv_ads1115_init();
 
-    sens_ds18b20_config_t config = {
+    drv_ds18b20_config_t config = {
         .gpio_pin = GPIO_NUM_4,
         .resolution = 12,
     };
-    esp_err_t ret = sens_ds18b20_init(&config, &g_ds18b20_handle);
+    esp_err_t ret = drv_ds18b20_init(&config, &g_ds18b20_handle);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Error al inicializar DS18B20: %s", esp_err_to_name(ret));
         g_ds18b20_handle = NULL;
     }
+}
+
+static esp_err_t sensor_read_channel(uint8_t channel, uint16_t pga, float *voltage)
+{
+    int16_t adc_raw = 0;
+
+    esp_err_t err = drv_ads1115_start_single(channel, pga);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return drv_ads1115_read_single(&adc_raw, voltage, 4.096f);
+}
+
+static float sensor_ph_from_voltage(float voltaje)
+{
+    float slope = (7.0f - 4.0f) / (PH7_VOLTAGE - PH4_VOLTAGE);
+    float ph = 7.0f + slope * (voltaje - PH7_VOLTAGE);
+
+    if (ph < 0.0f) ph = 0.0f;
+    if (ph > 14.0f) ph = 14.0f;
+    return ph;
 }
 
 static void sensor_state_idle(void)
@@ -53,18 +79,21 @@ static void sensor_state_idle(void)
 static void sensor_state_medir(void)
 {
     bool ok = true;
+    float ph_voltage = 0.0f;
 
     if (g_ds18b20_handle == NULL ||
-        sens_ds18b20_read_temperature(g_ds18b20_handle, &working.temperatura_c) != ESP_OK) {
+        drv_ds18b20_read_temperature(g_ds18b20_handle, &working.temperatura_c) != ESP_OK) {
         ok = false;
     }
-    if (sens_pH4502_read(&working.ph) != ESP_OK) {
+    if (sensor_read_channel(SENSOR_CHANNEL_PH, ADS1115_PGA_4_096V, &ph_voltage) == ESP_OK) {
+        working.ph = sensor_ph_from_voltage(ph_voltage);
+    } else {
         ok = false;
     }
-    if (sens_TDS_read_voltage(&working.tds_ppm) != ESP_OK) {
+    if (sensor_read_channel(SENSOR_CHANNEL_TDS, ADS1115_PGA_2_048V, &working.tds_ppm) != ESP_OK) {
         ok = false;
     }
-    if (sens_turb0189_read_voltage(&working.turbidez_ntu) != ESP_OK) {
+    if (sensor_read_channel(SENSOR_CHANNEL_TURBIDEZ, ADS1115_PGA_2_048V, &working.turbidez_ntu) != ESP_OK) {
         ok = false;
     }
 

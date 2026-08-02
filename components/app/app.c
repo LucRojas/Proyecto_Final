@@ -1,7 +1,6 @@
 #include "app.h"
 #include "app_shared.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
 #include "drv_flash.h"
 #include "drv_i2c.h"
 #include "task_system.h"
@@ -25,9 +24,6 @@ QueueHandle_t sensor_data_queue;
 QueueHandle_t power_event_queue;
 EventGroupHandle_t system_state_event_group;
 
-/* Vestigio de sens_ds18b20.c (task_sens_ds18b20_init/_read); se elimina en el paso 2. */
-SemaphoreHandle_t sensor_ready_sem;
-
 void app_init(void)
 {
     drv_flash_init();
@@ -36,7 +32,6 @@ void app_init(void)
     sensor_data_queue = xQueueCreate(1, sizeof(sensor_data_t));
     power_event_queue = xQueueCreate(1, sizeof(power_event_t));
     system_state_event_group = xEventGroupCreate();
-    sensor_ready_sem = xSemaphoreCreateBinary();
 
     xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
     xTaskCreate(task_sensor, "task_sensor", TASK_SENSOR_STACK, NULL, TASK_SENSOR_PRIO, NULL);
