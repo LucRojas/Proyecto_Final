@@ -21,39 +21,55 @@ static void display_init(void)
 
     u8g2 = drv_ssd1306_init();
 
-    drv_ssd1306_clear();
+    u8g2_ClearBuffer(u8g2);
     u8g2_SetFont(u8g2, u8g2_font_ncenB08_tr);
     u8g2_DrawStr(u8g2, 10, 20, "Proyecto ESP32");
     u8g2_DrawStr(u8g2, 10, 40, "Display OK");
     drv_ssd1306_update();
 }
 
-static void display_draw_sensors(const sensor_data_t *data)
+static const char *display_state_text(EventBits_t bits)
 {
-    char line1[32];
-    char line2[32];
-    char line3[32];
-    char line4[32];
+    if (bits & SYSTEM_STATE_BIT_ERROR) return "ERROR";
+    if (bits & SYSTEM_STATE_BIT_REPOSO) return "REPOSO";
+    return "ACTIVO";
+}
 
-    snprintf(line1, sizeof(line1), "Temp: %.2f C", data->temperatura_c);
-    snprintf(line2, sizeof(line2), "pH:   %.2f", data->ph);
-    snprintf(line3, sizeof(line3), "TDS:  %.2f V", data->tds_ppm);
-    snprintf(line4, sizeof(line4), "Turb: %.2f V", data->turbidez_ntu);
+static void display_draw_sensors(const sensor_data_t *data, EventBits_t bits)
+{
+    char line[32];
 
-    drv_ssd1306_clear();
+    u8g2_ClearBuffer(u8g2);
     u8g2_SetFont(u8g2, u8g2_font_6x10_tr);
-    u8g2_DrawStr(u8g2, 5, 12, line1);
-    u8g2_DrawStr(u8g2, 5, 28, line2);
-    u8g2_DrawStr(u8g2, 5, 44, line3);
-    u8g2_DrawStr(u8g2, 5, 60, line4);
+
+    snprintf(line, sizeof(line), "Estado: %s", display_state_text(bits));
+    u8g2_DrawStr(u8g2, 2, 9, line);
+    u8g2_DrawHLine(u8g2, 0, 11, 128);
+
+    snprintf(line, sizeof(line), "Temp: %6.2f C", data->temperatura_c);
+    u8g2_DrawStr(u8g2, 2, 24, line);
+    snprintf(line, sizeof(line), "pH:   %6.2f", data->ph);
+    u8g2_DrawStr(u8g2, 2, 36, line);
+    snprintf(line, sizeof(line), "TDS:  %6.2f V", data->tds_ppm);
+    u8g2_DrawStr(u8g2, 2, 48, line);
+    snprintf(line, sizeof(line), "Turb: %6.2f V", data->turbidez_ntu);
+    u8g2_DrawStr(u8g2, 2, 60, line);
+
     drv_ssd1306_update();
 }
 
-static void display_draw_error(void)
+static void display_draw_error(EventBits_t bits)
 {
-    drv_ssd1306_clear();
+    char line[32];
+
+    u8g2_ClearBuffer(u8g2);
     u8g2_SetFont(u8g2, u8g2_font_6x10_tr);
-    u8g2_DrawStr(u8g2, 5, 20, "ERROR");
+
+    snprintf(line, sizeof(line), "Estado: %s", display_state_text(bits));
+    u8g2_DrawStr(u8g2, 2, 9, line);
+    u8g2_DrawHLine(u8g2, 0, 11, 128);
+    u8g2_DrawStr(u8g2, 2, 30, "Ver estado del sistema");
+
     drv_ssd1306_update();
 }
 
@@ -75,10 +91,10 @@ static void display_run(void)
         case DISPLAY_STATE_SIN_DATOS:
             break;
         case DISPLAY_STATE_ACTUALIZAR:
-            display_draw_sensors(&data);
+            display_draw_sensors(&data, bits);
             break;
         case DISPLAY_STATE_ERROR:
-            display_draw_error();
+            display_draw_error(bits);
             break;
     }
 }

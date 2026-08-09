@@ -8,11 +8,16 @@
 #include "onewire_bus.h"
 #include "onewire_device.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <stdlib.h>
 
 static const char *TAG = "DRV_DS18B20";
 
 #define DRV_DS18B20_MAX_DEVICES 8
+
+/* Tiempo de conversión por resolución (9-12 bits), índice = resolución - 9. */
+static const uint32_t DRV_DS18B20_CONVERSION_DELAY_MS[] = {100, 200, 400, 800};
 
 typedef struct {
     onewire_bus_handle_t bus_handle;
@@ -135,6 +140,8 @@ esp_err_t drv_ds18b20_read_temperature(drv_ds18b20_handle_t handle, float *tempe
         return ret;
     }
 
+    vTaskDelay(pdMS_TO_TICKS(DRV_DS18B20_CONVERSION_DELAY_MS[sensor->resolution - 9]));
+
     ret = ds18b20_get_temperature(sensor->device_handle, temperature);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Error al leer temperatura");
@@ -177,6 +184,8 @@ esp_err_t drv_ds18b20_read_temperature_by_index(drv_ds18b20_handle_t handle,
         ESP_LOGE(TAG, "Error al iniciar conversión de temperatura");
         return ret;
     }
+
+    vTaskDelay(pdMS_TO_TICKS(DRV_DS18B20_CONVERSION_DELAY_MS[sensor->resolution - 9]));
 
     ret = ds18b20_get_temperature(sensor->device_handles[device_index], temperature);
     if (ret != ESP_OK) {
