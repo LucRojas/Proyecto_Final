@@ -1,3 +1,8 @@
+/**
+ * @file task_system.c
+ * @brief Tarea principal: máquina de estados del sistema (ACTIVO/REPOSO/ERROR).
+ */
+
 #include "task_system.h"
 #include "app_shared.h"
 #include "esp_log.h"

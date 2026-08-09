@@ -19,7 +19,7 @@
 #include "drv_u8g2.h"
 #include "drv_i2c.h"
 
-static const char *TAG = "u8g2_hal";
+static const char *TAG = "DRV_U8G2";
 
 /** Estructura global que mantiene la configuración de pines del display */
 static drv_u8g2_t drv_u8g2;

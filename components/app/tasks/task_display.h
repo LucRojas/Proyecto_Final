@@ -1,3 +1,8 @@
+/**
+ * @file task_display.h
+ * @brief Tarea de administración del display OLED.
+ */
+
 #ifndef TASK_DISPLAY_H
 #define TASK_DISPLAY_H
 

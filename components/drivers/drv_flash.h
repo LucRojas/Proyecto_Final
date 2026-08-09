@@ -9,8 +9,6 @@
  * @date 2025-06-21
  */
 
-#pragma once
-
 #ifndef DRV_FLASH_H
 #define DRV_FLASH_H
 
@@ -20,17 +18,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "esp_err.h"
-
-// --------------------------------------------------------------------------
-// Tipos
-// --------------------------------------------------------------------------
-/**
- * @brief Estructura de datos para almacenar información en flash.
- */
-typedef struct {
-    uint8_t contador; /**< Contador de eventos o registros */
-    uint8_t estado;   /**< Estado asociado al dato */
-} flash_data_t;
 
 // --------------------------------------------------------------------------
 // Funciones

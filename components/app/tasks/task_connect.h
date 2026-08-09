@@ -1,3 +1,8 @@
+/**
+ * @file task_connect.h
+ * @brief Tarea de administración de la conectividad del equipo.
+ */
+
 #ifndef TASK_CONNECT_H
 #define TASK_CONNECT_H
 

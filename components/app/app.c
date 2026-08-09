@@ -1,3 +1,8 @@
+/**
+ * @file app.c
+ * @brief Constructor de la aplicación: crea recursos compartidos y tasks.
+ */
+
 #include "app.h"
 #include "app_shared.h"
 #include "freertos/task.h"

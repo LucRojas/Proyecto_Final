@@ -1,3 +1,8 @@
+/**
+ * @file app.h
+ * @brief Constructor de la aplicación: crea recursos compartidos y tasks.
+ */
+
 #ifndef APP_H
 #define APP_H
 

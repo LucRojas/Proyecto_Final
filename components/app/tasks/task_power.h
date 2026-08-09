@@ -1,3 +1,8 @@
+/**
+ * @file task_power.h
+ * @brief Tarea de administración de la alimentación del equipo.
+ */
+
 #ifndef TASK_POWER_H
 #define TASK_POWER_H
 

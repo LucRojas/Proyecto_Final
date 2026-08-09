@@ -1,3 +1,8 @@
+/**
+ * @file task_connect.c
+ * @brief Tarea de administración de la conectividad del equipo.
+ */
+
 #include "task_connect.h"
 #include "esp_log.h"
 

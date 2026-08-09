@@ -1,3 +1,8 @@
+/**
+ * @file task_sensor.h
+ * @brief Tarea de adquisición y publicación de mediciones de sensores.
+ */
+
 #ifndef TASK_SENSOR_H
 #define TASK_SENSOR_H
 

@@ -1,3 +1,8 @@
+/**
+ * @file task_system.h
+ * @brief Tarea principal: máquina de estados del sistema (ACTIVO/REPOSO/ERROR).
+ */
+
 #ifndef TASK_SYSTEM_H
 #define TASK_SYSTEM_H
 

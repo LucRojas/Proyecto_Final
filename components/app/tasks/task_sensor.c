@@ -1,3 +1,8 @@
+/**
+ * @file task_sensor.c
+ * @brief Tarea de adquisición y publicación de mediciones de sensores.
+ */
+
 #include "task_sensor.h"
 #include "app_shared.h"
 #include "drv_ads1115.h"
@@ -13,6 +18,9 @@
 #define PH4_VOLTAGE 3.00f /* Voltaje medido en pH 4.0 */
 #define PH7_VOLTAGE 2.50f /* Voltaje medido en pH 7.0 */
 
+#define SENSOR_DS18B20_GPIO       GPIO_NUM_4
+#define SENSOR_DS18B20_RESOLUTION 12
+
 static const char *TAG = "TASK_SENSOR";
 
 typedef enum {
@@ -24,22 +32,25 @@ typedef enum {
 
 static sensor_state_t state;
 static sensor_data_t working;
-static drv_ds18b20_handle_t g_ds18b20_handle;
+static drv_ds18b20_handle_t ds18b20_handle;
 
 static void sensor_init(void)
 {
     state = SENSOR_STATE_IDLE;
 
-    drv_ads1115_init();
+    esp_err_t ret = drv_ads1115_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Error al inicializar ADS1115: %s", esp_err_to_name(ret));
+    }
 
     drv_ds18b20_config_t config = {
-        .gpio_pin = GPIO_NUM_4,
-        .resolution = 12,
+        .gpio_pin = SENSOR_DS18B20_GPIO,
+        .resolution = SENSOR_DS18B20_RESOLUTION,
     };
-    esp_err_t ret = drv_ds18b20_init(&config, &g_ds18b20_handle);
+    ret = drv_ds18b20_init(&config, &ds18b20_handle);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Error al inicializar DS18B20: %s", esp_err_to_name(ret));
-        g_ds18b20_handle = NULL;
+        ds18b20_handle = NULL;
     }
 }
 
@@ -81,8 +92,8 @@ static void sensor_state_medir(void)
     bool ok = true;
     float ph_voltage = 0.0f;
 
-    if (g_ds18b20_handle == NULL ||
-        drv_ds18b20_read_temperature(g_ds18b20_handle, &working.temperatura_c) != ESP_OK) {
+    if (ds18b20_handle == NULL ||
+        drv_ds18b20_read_temperature(ds18b20_handle, &working.temperatura_c) != ESP_OK) {
         ok = false;
     }
     if (sensor_read_channel(SENSOR_CHANNEL_PH, ADS1115_PGA_4_096V, &ph_voltage) == ESP_OK) {

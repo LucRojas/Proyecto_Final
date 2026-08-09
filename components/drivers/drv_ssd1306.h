@@ -9,11 +9,8 @@
  * @date 2025-09
  */
 
-#pragma once
-
-
-#ifndef drv_ssd1306_H
-#define drv_ssd1306_H
+#ifndef DRV_SSD1306_H
+#define DRV_SSD1306_H
 // --------------------------------------------------------------------------
 // Includes
 // --------------------------------------------------------------------------
@@ -46,4 +43,4 @@ void drv_ssd1306_update(void);
  */
 u8g2_t* drv_ssd1306_get_u8g2(void);
 
-#endif /* drv_ssd1306_H */
+#endif /* DRV_SSD1306_H */
