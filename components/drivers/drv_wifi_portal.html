@@ -2,16 +2,151 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Configurar WiFi</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='19' r='1.6' fill='%2322d3ee'/%3E%3Cpath d='M4 12a11 11 0 0 1 16 0' stroke='%2322d3ee' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M7.5 15.5a6.5 6.5 0 0 1 9 0' stroke='%2322d3ee' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+    --bg:#0b0f14;
+    --card:#131a21;
+    --border:#1f2933;
+    --text:#e6edf3;
+    --muted:#8b98a5;
+    --accent:#22d3ee;
+}
+*{box-sizing:border-box;}
+body{
+    margin:0;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding:24px;
+}
+.card{
+    width:100%;
+    max-width:380px;
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:12px;
+    padding:32px 28px;
+    box-shadow:0 0 0 1px rgba(34,211,238,.05), 0 20px 40px rgba(0,0,0,.4);
+}
+.header{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    text-align:center;
+    margin-bottom:28px;
+}
+h1{
+    font-size:1.25rem;
+    margin:12px 0 4px;
+    font-weight:600;
+}
+.subtitle{
+    font-size:.8rem;
+    color:var(--muted);
+    margin:0;
+}
+label{
+    display:block;
+    font-size:.7rem;
+    text-transform:uppercase;
+    letter-spacing:.08em;
+    color:var(--muted);
+    margin:18px 0 6px;
+}
+label:first-of-type{margin-top:0;}
+input[type=text],input[type=password]{
+    width:100%;
+    background:var(--bg);
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:10px 12px;
+    color:var(--text);
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:.95rem;
+    outline:none;
+    transition:border-color .15s;
+}
+input:focus{border-color:var(--accent);}
+.pass-wrap{position:relative;}
+.pass-wrap input{padding-right:40px;}
+.pass-wrap button{
+    position:absolute;
+    right:6px;
+    top:50%;
+    transform:translateY(-50%);
+    background:none;
+    border:none;
+    color:var(--muted);
+    cursor:pointer;
+    padding:4px;
+    display:flex;
+}
+.pass-wrap button:hover{color:var(--accent);}
+button[type=submit]{
+    width:100%;
+    margin-top:24px;
+    background:var(--accent);
+    color:#04202a;
+    border:none;
+    border-radius:8px;
+    padding:12px;
+    font-size:.95rem;
+    font-weight:600;
+    cursor:pointer;
+    transition:opacity .15s;
+}
+button[type=submit]:hover{opacity:.9;}
+</style>
 </head>
 <body>
-<h1>Configurar WiFi</h1>
-<form method="POST" action="/save">
-    <label>SSID:</label><br>
-    <input type="text" name="ssid" maxlength="32" required><br><br>
-    <label>Password:</label><br>
-    <input type="password" name="password" maxlength="64"><br><br>
-    <button type="submit">Guardar y conectar</button>
-</form>
+<div class="card">
+    <div class="header">
+        <svg width="32" height="32" viewBox="0 0 24 24">
+            <circle cx="12" cy="19" r="1.6" fill="#22d3ee"/>
+            <path d="M4 12a11 11 0 0 1 16 0" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round"/>
+            <path d="M7.5 15.5a6.5 6.5 0 0 1 9 0" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round"/>
+        </svg>
+        <h1>Configuración WiFi</h1>
+        <p class="subtitle">ProyectoFinal &middot; Monitor de calidad de agua</p>
+    </div>
+    <form method="POST" action="/save">
+        <label for="ssid">SSID</label>
+        <input type="text" id="ssid" name="ssid" maxlength="32" required autocomplete="off">
+
+        <label for="password">Password</label>
+        <div class="pass-wrap">
+            <input type="password" id="password" name="password" maxlength="64" autocomplete="off">
+            <button type="button" onclick="togglePass()" aria-label="Mostrar contraseña">
+                <svg id="eyeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                    <line id="eyeSlash" x1="3" y1="3" x2="21" y2="21" style="display:none"/>
+                </svg>
+            </button>
+        </div>
+
+        <button type="submit">Guardar y conectar</button>
+    </form>
+</div>
+<script>
+function togglePass(){
+    var input = document.getElementById('password');
+    var slash = document.getElementById('eyeSlash');
+    if (input.type === 'password') {
+        input.type = 'text';
+        slash.style.display = 'block';
+    } else {
+        input.type = 'password';
+        slash.style.display = 'none';
+    }
+}
+</script>
 </body>
 </html>

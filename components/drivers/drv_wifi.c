@@ -32,6 +32,8 @@ static const char *TAG = "DRV_WIFI";
 
 extern const uint8_t drv_wifi_portal_html_start[] asm("_binary_drv_wifi_portal_html_start");
 extern const uint8_t drv_wifi_portal_html_end[]   asm("_binary_drv_wifi_portal_html_end");
+extern const uint8_t drv_wifi_success_html_start[] asm("_binary_drv_wifi_success_html_start");
+extern const uint8_t drv_wifi_success_html_end[]   asm("_binary_drv_wifi_success_html_end");
 
 static volatile drv_wifi_status_t s_status = DRV_WIFI_STATUS_DESCONECTADO;
 static int s_retry_count = 0;
@@ -158,8 +160,9 @@ static esp_err_t portal_save_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(TAG, "Credenciales guardadas, reiniciando...");
+    size_t success_len = drv_wifi_success_html_end - drv_wifi_success_html_start;
     httpd_resp_set_type(req, "text/html");
-    httpd_resp_sendstr(req, "Guardado. Reiniciando y conectando a la red indicada...");
+    httpd_resp_send(req, (const char *)drv_wifi_success_html_start, success_len);
 
     vTaskDelay(pdMS_TO_TICKS(2000));
     esp_restart();
