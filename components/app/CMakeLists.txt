@@ -18,5 +18,6 @@ idf_component_register(
     REQUIRES
 
         drivers
+        driver
 
 )

@@ -82,6 +82,18 @@ esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value);
 esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga);
 esp_err_t drv_ads1115_read_single(int16_t *raw, float *voltage, float vref);
 
+/**
+ * @brief Lee un canal completo (configura, espera conversión y lee) de forma atómica.
+ * @param channel Canal de entrada (0–3)
+ * @param pga Configuración de ganancia (ADS1115_PGA_x)
+ * @param vref Rango de referencia acorde al PGA (por ejemplo, 4.096)
+ * @param raw Valor crudo (ADC)
+ * @param voltage Valor convertido en voltaje
+ * @return ESP_OK si la lectura fue exitosa.
+ */
+esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
+                                   int16_t *raw, float *voltage);
+
 void task_drv_ads1115_init(void *pvParameters);
 
 #endif /* DRV_ADS1115_H */

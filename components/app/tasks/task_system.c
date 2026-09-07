@@ -7,8 +7,9 @@
 #include "app_shared.h"
 #include "esp_log.h"
 
-#define TASK_SYSTEM_TICK_MS         200
-#define TASK_SYSTEM_BATTERY_LOW_PCT 20
+#define TASK_SYSTEM_TICK_MS          200
+#define TASK_SYSTEM_BATTERY_LOW_PCT  18 /* entra en REPOSO por debajo de este % */
+#define TASK_SYSTEM_BATTERY_HIGH_PCT 22 /* vuelve a ACTIVO por encima de este % */
 
 static const char *TAG = "TASK_SYSTEM";
 
@@ -48,10 +49,16 @@ static void system_run(void)
 
     if (!evt.valid) {
         system_set_state(SYSTEM_STATE_ERROR);
-    } else if (evt.battery_percent < TASK_SYSTEM_BATTERY_LOW_PCT) {
+    } else if (evt.battery_percent <= TASK_SYSTEM_BATTERY_LOW_PCT) {
         system_set_state(SYSTEM_STATE_REPOSO);
-    } else {
+    } else if (evt.battery_percent >= TASK_SYSTEM_BATTERY_HIGH_PCT) {
         system_set_state(SYSTEM_STATE_ACTIVO);
+    } else {
+        /* Zona de histéresis: mantener REPOSO si venía de ahí; si no, ACTIVO
+           (también recupera desde ERROR con una lectura válida). */
+        if (current_state != SYSTEM_STATE_REPOSO) {
+            system_set_state(SYSTEM_STATE_ACTIVO);
+        }
     }
 }
 

@@ -54,16 +54,27 @@ static void sensor_init(void)
     }
 }
 
+/**
+ * @brief Devuelve el vref (rango de referencia) correspondiente a un PGA.
+ */
+static float sensor_pga_vref(uint16_t pga)
+{
+    switch (pga) {
+        case ADS1115_PGA_6_144V: return 6.144f;
+        case ADS1115_PGA_4_096V: return 4.096f;
+        case ADS1115_PGA_2_048V: return 2.048f;
+        case ADS1115_PGA_1_024V: return 1.024f;
+        case ADS1115_PGA_0_512V: return 0.512f;
+        case ADS1115_PGA_0_256V: return 0.256f;
+        default:                 return 4.096f;
+    }
+}
+
 static esp_err_t sensor_read_channel(uint8_t channel, uint16_t pga, float *voltage)
 {
     int16_t adc_raw = 0;
 
-    esp_err_t err = drv_ads1115_start_single(channel, pga);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    return drv_ads1115_read_single(&adc_raw, voltage, 4.096f);
+    return drv_ads1115_read_channel(channel, pga, sensor_pga_vref(pga), &adc_raw, voltage);
 }
 
 static float sensor_ph_from_voltage(float voltaje)
