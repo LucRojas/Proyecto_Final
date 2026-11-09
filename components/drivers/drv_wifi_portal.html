@@ -2,151 +2,273 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configurar WiFi</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='19' r='1.6' fill='%2322d3ee'/%3E%3Cpath d='M4 12a11 11 0 0 1 16 0' stroke='%2322d3ee' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M7.5 15.5a6.5 6.5 0 0 1 9 0' stroke='%2322d3ee' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2A333D">
+<title>Wi-Fi</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21 1.6 8.4a15 15 0 0 1 20.8 0Z' fill='%230065FF'/%3E%3C/svg%3E">
 <style>
 :root{
-    --bg:#0b0f14;
-    --card:#131a21;
-    --border:#1f2933;
-    --text:#e6edf3;
-    --muted:#8b98a5;
-    --accent:#22d3ee;
+    --bg:#2A333D;
+    --group:#333D48;
+    --sep:#414C59;
+    --text:#E6EAEE;
+    --muted:#9AA6B2;
+    --blue:#0065FF;
+    --blue-soft:#7FB2FF;
+    --dim:#4F5B68;
 }
-*{box-sizing:border-box;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{margin:0;background:var(--bg);color:var(--text);}
 body{
-    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif;
+    font-size:17px;
+    line-height:1.3;
     min-height:100vh;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    background:var(--bg);
-    color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-    padding:24px;
+    padding:env(safe-area-inset-top) 16px 32px;
 }
-.card{
-    width:100%;
-    max-width:380px;
-    background:var(--card);
-    border:1px solid var(--border);
-    border-radius:12px;
-    padding:32px 28px;
-    box-shadow:0 0 0 1px rgba(34,211,238,.05), 0 20px 40px rgba(0,0,0,.4);
+main{max-width:480px;margin:0 auto;}
+h1{font-size:34px;font-weight:700;letter-spacing:-.02em;margin:28px 4px 2px;}
+.device{color:var(--muted);font-size:15px;margin:0 4px 28px;}
+.section{
+    display:flex;align-items:center;justify-content:space-between;
+    margin:0 4px 8px;font-size:13px;color:var(--muted);
 }
-.header{
-    display:flex;
-    flex-direction:column;
-    align-items:center;
-    text-align:center;
-    margin-bottom:28px;
+.section .left{display:flex;align-items:center;gap:8px;}
+.link{background:none;border:0;color:var(--blue-soft);font:inherit;font-size:15px;padding:4px 0;cursor:pointer;}
+.link:disabled{color:var(--dim);}
+.spinner{
+    width:14px;height:14px;border-radius:50%;
+    border:2px solid var(--dim);border-top-color:var(--muted);
+    animation:spin .8s linear infinite;display:none;
 }
-h1{
-    font-size:1.25rem;
-    margin:12px 0 4px;
-    font-weight:600;
+.scanning .spinner{display:inline-block;}
+@keyframes spin{to{transform:rotate(360deg);}}
+.group{background:var(--group);border-radius:12px;overflow:hidden;}
+.row{
+    display:flex;align-items:center;gap:14px;width:100%;
+    min-height:48px;padding:0 16px;background:none;border:0;
+    color:inherit;font:inherit;text-align:left;cursor:pointer;
 }
-.subtitle{
-    font-size:.8rem;
-    color:var(--muted);
-    margin:0;
+.row + .row .body{border-top:1px solid var(--sep);}
+.row:active{background:var(--sep);}
+.row svg{flex:none;}
+.body{flex:1;display:flex;align-items:center;gap:10px;min-height:48px;min-width:0;}
+.name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.lock{color:var(--muted);}
+.other .name{color:var(--blue-soft);}
+.empty{padding:14px 16px;color:var(--muted);font-size:15px;}
+.note{color:var(--muted);font-size:13px;margin:8px 4px 0;line-height:1.4;}
+
+.scrim{
+    position:fixed;inset:0;background:rgba(10,14,18,.6);
+    display:flex;align-items:flex-end;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity .2s;
 }
-label{
-    display:block;
-    font-size:.7rem;
-    text-transform:uppercase;
-    letter-spacing:.08em;
-    color:var(--muted);
-    margin:18px 0 6px;
+.scrim.open{opacity:1;pointer-events:auto;}
+.sheet{
+    width:100%;max-width:480px;background:var(--group);
+    border-radius:16px 16px 0 0;
+    padding:10px 20px calc(20px + env(safe-area-inset-bottom));
+    transform:translateY(100%);transition:transform .25s ease-out;
 }
-label:first-of-type{margin-top:0;}
-input[type=text],input[type=password]{
-    width:100%;
-    background:var(--bg);
-    border:1px solid var(--border);
-    border-radius:8px;
-    padding:10px 12px;
-    color:var(--text);
-    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
-    font-size:.95rem;
-    outline:none;
-    transition:border-color .15s;
+.scrim.open .sheet{transform:none;}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--dim);margin:0 auto 16px;}
+.sheet h2{font-size:20px;font-weight:600;margin:0 0 4px;word-break:break-word;}
+.sheet .sub{color:var(--muted);font-size:14px;margin:0 0 20px;}
+.field{display:block;margin-bottom:14px;}
+.field span{display:block;font-size:13px;color:var(--muted);margin-bottom:6px;}
+.field input{
+    width:100%;height:48px;padding:0 14px;
+    background:var(--bg);color:var(--text);
+    border:1px solid var(--sep);border-radius:10px;
+    font:inherit;outline:none;
 }
-input:focus{border-color:var(--accent);}
-.pass-wrap{position:relative;}
-.pass-wrap input{padding-right:40px;}
-.pass-wrap button{
-    position:absolute;
-    right:6px;
-    top:50%;
-    transform:translateY(-50%);
-    background:none;
-    border:none;
-    color:var(--muted);
-    cursor:pointer;
-    padding:4px;
-    display:flex;
+.field input:focus{border-color:var(--blue);}
+.check{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--muted);margin:4px 0 22px;}
+.check input{width:18px;height:18px;accent-color:var(--blue);margin:0;}
+.actions{display:flex;gap:10px;}
+.actions button{
+    flex:1;height:48px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;border:0;
 }
-.pass-wrap button:hover{color:var(--accent);}
-button[type=submit]{
-    width:100%;
-    margin-top:24px;
-    background:var(--accent);
-    color:#04202a;
-    border:none;
-    border-radius:8px;
-    padding:12px;
-    font-size:.95rem;
-    font-weight:600;
-    cursor:pointer;
-    transition:opacity .15s;
-}
-button[type=submit]:hover{opacity:.9;}
+.cancel{background:transparent;color:var(--blue-soft);}
+.ok{background:var(--blue);color:#fff;}
+.hidden{display:none !important;}
 </style>
 </head>
 <body>
-<div class="card">
-    <div class="header">
-        <svg width="32" height="32" viewBox="0 0 24 24">
-            <circle cx="12" cy="19" r="1.6" fill="#22d3ee"/>
-            <path d="M4 12a11 11 0 0 1 16 0" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round"/>
-            <path d="M7.5 15.5a6.5 6.5 0 0 1 9 0" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round"/>
-        </svg>
-        <h1>Configuración WiFi</h1>
-        <p class="subtitle">ProyectoFinal &middot; Monitor de calidad de agua</p>
-    </div>
-    <form method="POST" action="/save">
-        <label for="ssid">SSID</label>
-        <input type="text" id="ssid" name="ssid" maxlength="32" required autocomplete="off">
+<main>
+    <h1>Wi-Fi</h1>
+    <p class="device">Monitor de calidad de agua</p>
 
-        <label for="password">Password</label>
-        <div class="pass-wrap">
-            <input type="password" id="password" name="password" maxlength="64" autocomplete="off">
-            <button type="button" onclick="togglePass()" aria-label="Mostrar contraseña">
-                <svg id="eyeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
-                    <circle cx="12" cy="12" r="3"/>
-                    <line id="eyeSlash" x1="3" y1="3" x2="21" y2="21" style="display:none"/>
-                </svg>
-            </button>
+    <div class="section" id="section">
+        <div class="left"><span>REDES DISPONIBLES</span><span class="spinner"></span></div>
+        <button class="link" id="refresh" type="button">Actualizar</button>
+    </div>
+    <div class="group" id="list">
+        <div class="empty" id="empty">Buscando redes…</div>
+    </div>
+    <p class="note">El monitor solo se conecta a redes de 2,4 GHz. Si tu red no aparece, tocá Actualizar o cargala a mano.</p>
+
+    <div class="section" style="margin-top:28px;"><span>OTRAS OPCIONES</span></div>
+    <div class="group">
+        <button class="row other" type="button" id="manual">
+            <div class="body"><span class="name">Otra red…</span></div>
+        </button>
+    </div>
+</main>
+
+<div class="scrim" id="scrim">
+    <form class="sheet" method="POST" action="/save" id="sheet">
+        <div class="grab"></div>
+        <h2 id="sheetTitle"></h2>
+        <p class="sub" id="sheetSub"></p>
+
+        <label class="field" id="ssidField">
+            <span>Nombre de la red</span>
+            <input type="text" name="ssid" id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <div id="passBlock">
+            <label class="field">
+                <span>Contraseña</span>
+                <input type="password" name="password" id="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false">
+            </label>
+            <label class="check"><input type="checkbox" id="show">Mostrar contraseña</label>
         </div>
 
-        <button type="submit">Guardar y conectar</button>
+        <div class="actions">
+            <button type="button" class="cancel" id="cancel">Cancelar</button>
+            <button type="submit" class="ok">Conectar</button>
+        </div>
     </form>
 </div>
+
 <script>
-function togglePass(){
-    var input = document.getElementById('password');
-    var slash = document.getElementById('eyeSlash');
-    if (input.type === 'password') {
-        input.type = 'text';
-        slash.style.display = 'block';
-    } else {
-        input.type = 'password';
-        slash.style.display = 'none';
-    }
+var $ = function (id) { return document.getElementById(id); };
+var NS = 'http://www.w3.org/2000/svg';
+var polls = 0;
+
+function level(rssi) {
+    if (rssi >= -55) return 4;
+    if (rssi >= -67) return 3;
+    if (rssi >= -75) return 2;
+    return 1;
 }
+
+function wedge(r) {
+    var d = r * 0.7071;
+    return 'M12 21L' + (12 - d) + ' ' + (21 - d) + 'A' + r + ' ' + r + ' 0 0 1 ' + (12 + d) + ' ' + (21 - d) + 'Z';
+}
+
+function signalIcon(lv) {
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('width', '24');
+    svg.setAttribute('height', '24');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    [[14.5, 'var(--dim)'], [[0, 7, 10, 12.5, 14.5][lv], 'var(--text)']].forEach(function (p) {
+        var path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', wedge(p[0]));
+        path.setAttribute('fill', p[1]);
+        path.setAttribute('stroke', p[1]);
+        path.setAttribute('stroke-width', '1.5');
+        path.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(path);
+    });
+    return svg;
+}
+
+function lockIcon() {
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 14 16');
+    svg.setAttribute('class', 'lock');
+    svg.innerHTML = '<rect x="1" y="7" width="12" height="8.5" rx="2" fill="currentColor"/>' +
+        '<path d="M3.8 7V4.8a3.2 3.2 0 0 1 6.4 0V7" fill="none" stroke="currentColor" stroke-width="1.8"/>';
+    return svg;
+}
+
+function render(aps, scanning) {
+    var list = $('list');
+    list.innerHTML = '';
+    if (!aps.length) {
+        var e = document.createElement('div');
+        e.className = 'empty';
+        e.textContent = scanning ? 'Buscando redes…' : 'No se encontraron redes.';
+        list.appendChild(e);
+        return;
+    }
+    aps.forEach(function (ap) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'row';
+        row.appendChild(signalIcon(level(ap.rssi)));
+        var body = document.createElement('div');
+        body.className = 'body';
+        var name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = ap.ssid;
+        body.appendChild(name);
+        if (ap.secure) body.appendChild(lockIcon());
+        row.appendChild(body);
+        row.onclick = function () { openSheet(ap.ssid, ap.secure); };
+        list.appendChild(row);
+    });
+}
+
+function setScanning(on) {
+    $('section').classList.toggle('scanning', on);
+    $('refresh').disabled = on;
+}
+
+function load(refresh) {
+    setScanning(true);
+    fetch('/scan' + (refresh ? '?refresh=1' : ''), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            render(d.aps, d.scanning);
+            if (d.scanning && ++polls < 20) {
+                setTimeout(load, 1200);
+            } else {
+                polls = 0;
+                setScanning(false);
+            }
+        })
+        .catch(function () {
+            if (++polls < 20) {
+                setTimeout(load, 1500);
+            } else {
+                polls = 0;
+                setScanning(false);
+                render([], false);
+            }
+        });
+}
+
+function openSheet(ssid, secure) {
+    var manual = ssid === null;
+    $('sheetTitle').textContent = manual ? 'Otra red' : ssid;
+    $('sheetSub').textContent = manual ? 'Ingresá el nombre exacto de la red.' :
+        (secure ? 'Ingresá la contraseña de la red.' : 'Red abierta, sin contraseña.');
+    $('ssidField').classList.toggle('hidden', !manual);
+    $('ssid').value = manual ? '' : ssid;
+    $('passBlock').classList.toggle('hidden', !manual && !secure);
+    $('password').value = '';
+    $('password').type = 'password';
+    $('password').minLength = (!manual && secure) ? 8 : 0;
+    $('show').checked = false;
+    $('scrim').classList.add('open');
+    setTimeout(function () { (manual ? $('ssid') : $('password')).focus(); }, 250);
+}
+
+function closeSheet() { $('scrim').classList.remove('open'); }
+
+$('refresh').onclick = function () { load(true); };
+$('manual').onclick = function () { openSheet(null, true); };
+$('cancel').onclick = closeSheet;
+$('scrim').onclick = function (e) { if (e.target === this) closeSheet(); };
+$('show').onchange = function () { $('password').type = this.checked ? 'text' : 'password'; };
+
+load(false);
 </script>
 </body>
 </html>
