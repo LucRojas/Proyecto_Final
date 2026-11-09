@@ -136,6 +136,9 @@ static void sensor_state_publicar(void)
     ESP_LOGI(TAG, "Temp: %.2f C | pH: %.2f | TDS: %.3f V | Turbidez: %.3f V",
              working.temperatura_c, working.ph, working.tds_ppm, working.turbidez_ntu);
     xQueueOverwrite(sensor_data_queue, &working);
+    if (sensor_data_mqtt_queue != NULL) {
+        xQueueOverwrite(sensor_data_mqtt_queue, &working);
+    }
     state = SENSOR_STATE_IDLE;
 }
 

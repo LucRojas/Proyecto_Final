@@ -9,6 +9,7 @@ idf_component_register(
         "tasks/task_display.c"
         "tasks/task_power.c"
         "tasks/task_connect.c"
+        "tasks/task_mqtt.c"
 
     INCLUDE_DIRS
 
@@ -19,5 +20,8 @@ idf_component_register(
 
         drivers
         driver
+        mqtt
+        json
+        nvs_flash
 
 )

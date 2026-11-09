@@ -153,6 +153,9 @@ static void power_measure(bool *plug_out)
              evt.battery_voltage, evt.battery_percent, evt.charging, evt.valid);
 
     xQueueOverwrite(power_event_queue, &evt);
+    if (power_event_mqtt_queue != NULL) {
+        xQueueOverwrite(power_event_mqtt_queue, &evt);
+    }
 }
 
 static void power_run(void)

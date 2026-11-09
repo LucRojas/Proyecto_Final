@@ -64,6 +64,11 @@ extern QueueHandle_t power_event_queue;
 extern QueueHandle_t connect_event_queue;
 extern EventGroupHandle_t system_state_event_group;
 
+/* Colas de fan-out hacia task_mqtt (no interfieren con los consumidores de
+ * display/system: los productores hacen un xQueueOverwrite adicional). */
+extern QueueHandle_t sensor_data_mqtt_queue;
+extern QueueHandle_t power_event_mqtt_queue;
+
 #ifdef __cplusplus
 }
 #endif
