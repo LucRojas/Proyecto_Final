@@ -247,6 +247,9 @@ static void power_measure(bool *plug_out)
     if (power_event_mqtt_queue != NULL) {
         xQueueOverwrite(power_event_mqtt_queue, &evt);
     }
+    if (power_event_display_queue != NULL) {
+        xQueueOverwrite(power_event_display_queue, &evt);
+    }
 }
 
 static void power_run(void)

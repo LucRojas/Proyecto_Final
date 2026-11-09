@@ -123,6 +123,9 @@ extern EventGroupHandle_t system_state_event_group;
 extern QueueHandle_t sensor_data_mqtt_queue;
 extern QueueHandle_t power_event_mqtt_queue;
 
+/* Fan-out de batería hacia task_display (power_event_queue la consume task_system). */
+extern QueueHandle_t power_event_display_queue;
+
 extern QueueHandle_t calib_cmd_queue;     /* -> task_sensor */
 extern QueueHandle_t calib_bat_queue;     /* -> task_power */
 extern QueueHandle_t calib_ack_queue;

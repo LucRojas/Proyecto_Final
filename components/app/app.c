@@ -42,6 +42,7 @@ EventGroupHandle_t system_state_event_group;
 
 QueueHandle_t sensor_data_mqtt_queue;
 QueueHandle_t power_event_mqtt_queue;
+QueueHandle_t power_event_display_queue;
 
 QueueHandle_t calib_cmd_queue;
 QueueHandle_t calib_bat_queue;
@@ -75,6 +76,7 @@ void app_init(void)
 
     sensor_data_mqtt_queue = xQueueCreate(1, sizeof(sensor_data_t));
     power_event_mqtt_queue = xQueueCreate(1, sizeof(power_event_t));
+    power_event_display_queue = xQueueCreate(1, sizeof(power_event_t));
 
     calib_cmd_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
     calib_bat_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
