@@ -49,6 +49,8 @@ static void system_run(void)
 
     if (!evt.valid) {
         system_set_state(SYSTEM_STATE_ERROR);
+    } else if (!evt.present) {
+        system_set_state(SYSTEM_STATE_ACTIVO);
     } else if (evt.battery_percent <= TASK_SYSTEM_BATTERY_LOW_PCT) {
         system_set_state(SYSTEM_STATE_REPOSO);
     } else if (evt.battery_percent >= TASK_SYSTEM_BATTERY_HIGH_PCT) {

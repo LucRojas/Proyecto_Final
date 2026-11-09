@@ -21,6 +21,10 @@
 
 static const char *TAG = "DRV_ADS1115";
 
+/* A 128 SPS una conversión tarda 7,8 ms (+10 % de tolerancia): se esperan >= 10 ms. */
+#define ADS1115_CONV_WAIT_TICKS   (pdMS_TO_TICKS(10) + 1)
+#define ADS1115_CONV_POLL_RETRIES 5
+
 // Semáforo global para acceso al ADS1115
 SemaphoreHandle_t xSemaphoreADS1115 = NULL;
 
@@ -51,6 +55,27 @@ esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
     if (ret == ESP_OK)
         *value = drv_ads1115_swap16(*(uint16_t *)data);
     return ret;
+}
+
+/**
+ * @brief Espera el fin de una conversión single-shot (bit OS en 1) con timeout.
+ */
+static esp_err_t drv_ads1115_wait_conversion(void)
+{
+    vTaskDelay(ADS1115_CONV_WAIT_TICKS);
+
+    for (int i = 0; i < ADS1115_CONV_POLL_RETRIES; i++) {
+        uint16_t cfg_read = 0;
+        esp_err_t ret = drv_ads1115_read_register(ADS1115_REG_CONFIG, &cfg_read);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        if (cfg_read & ADS1115_OS_SINGLE) {
+            return ESP_OK;
+        }
+        vTaskDelay(1);
+    }
+    return ESP_ERR_TIMEOUT;
 }
 
 /**
@@ -115,12 +140,8 @@ esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
 
     esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
 
-    // Esperar a que la conversión termine
-    uint16_t cfg_read;
     if (ret == ESP_OK) {
-        do {
-            drv_ads1115_read_register(ADS1115_REG_CONFIG, &cfg_read);
-        } while ((cfg_read & ADS1115_OS_SINGLE) == 0);
+        ret = drv_ads1115_wait_conversion();
     }
 
     xSemaphoreGive(xSemaphoreADS1115);
@@ -191,12 +212,8 @@ esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
 
     esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
 
-    // Esperar a que la conversión termine
-    uint16_t cfg_read;
     if (ret == ESP_OK) {
-        do {
-            drv_ads1115_read_register(ADS1115_REG_CONFIG, &cfg_read);
-        } while ((cfg_read & ADS1115_OS_SINGLE) == 0);
+        ret = drv_ads1115_wait_conversion();
     }
 
     if (ret == ESP_OK) {

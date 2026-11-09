@@ -24,7 +24,11 @@ typedef struct {
     float ph;
     float tds_ppm;
     float turbidez_ntu;
-    bool valid;
+    bool valid_temp;
+    bool valid_ph;
+    bool valid_tds;
+    bool valid_ntu;
+    bool valid; /* AND de los valid_* */
 } sensor_data_t;
 
 /**
@@ -34,7 +38,8 @@ typedef struct {
     float battery_voltage;
     uint8_t battery_percent;
     bool charging;
-    bool valid;
+    bool present; /* tensión dentro del rango de una celda: hay batería conectada */
+    bool valid;   /* lectura del ADC exitosa */
 } power_event_t;
 
 /**
@@ -44,6 +49,55 @@ typedef struct {
     bool conectado;
     bool aprovisionando;
 } connect_event_t;
+
+/**
+ * @brief Sensor destino de un comando de calibración.
+ */
+typedef enum {
+    CALIB_SENSOR_PH = 0,
+    CALIB_SENSOR_TDS,
+    CALIB_SENSOR_TURB,
+    CALIB_SENSOR_BAT,
+} calib_sensor_t;
+
+typedef enum {
+    CALIB_ACTION_POINT = 0,
+    CALIB_ACTION_RESET,
+} calib_action_t;
+
+typedef enum {
+    CALIB_ERR_NONE = 0,
+    CALIB_ERR_SISTEMA,   /* sistema en ERROR: no se calibra */
+    CALIB_ERR_LECTURA,   /* fallo de lectura del canal */
+    CALIB_ERR_RANGO,     /* resultado fuera de los límites de validación */
+    CALIB_ERR_NVS,       /* no se pudo persistir */
+} calib_err_t;
+
+/**
+ * @brief Comando de calibración (desde MQTT o, a futuro, un botón).
+ *
+ * point: pH -> punto nominal del buffer (4, 7, 10); resto -> sin uso.
+ * ref:   pH -> pH real del buffer a la temperatura actual; TDS -> EC de la solución (uS/cm);
+ *        batería -> tensión real aplicada en BAT+ (V); turbidez -> sin uso.
+ */
+typedef struct {
+    calib_sensor_t sensor;
+    calib_action_t action;
+    float point;
+    float ref;
+} calib_cmd_t;
+
+/**
+ * @brief Resultado de un comando de calibración.
+ *
+ * value: pH/turbidez -> tensión guardada (V); TDS -> constante K; batería -> factor de calibración.
+ */
+typedef struct {
+    calib_cmd_t cmd;
+    float value;
+    bool ok;
+    calib_err_t err;
+} calib_ack_t;
 
 /**
  * @brief Estados posibles de la máquina de estados principal (task_system).
@@ -68,6 +122,10 @@ extern EventGroupHandle_t system_state_event_group;
  * display/system: los productores hacen un xQueueOverwrite adicional). */
 extern QueueHandle_t sensor_data_mqtt_queue;
 extern QueueHandle_t power_event_mqtt_queue;
+
+extern QueueHandle_t calib_cmd_queue;     /* -> task_sensor */
+extern QueueHandle_t calib_bat_queue;     /* -> task_power */
+extern QueueHandle_t calib_ack_queue;
 
 #ifdef __cplusplus
 }

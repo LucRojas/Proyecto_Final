@@ -8,13 +8,24 @@
  *
  * Para obtener una lectura fiable se replica la secuencia del firmware de
  * referencia: se deshabilita el cargador, se espera a que se descarguen las
- * capacidades y se promedian varias muestras en vacío antes de reactivarlo.
+ * capacidades y se toma una media recortada de varias muestras en vacío antes de
+ * reactivarlo.
+ *
+ * valid indica que la lectura del ADC fue exitosa; present, que la tensión está en
+ * el rango de una celda (sin batería el equipo sigue funcionando con alimentación externa).
+ * charging indica presencia de alimentación externa (VCC_DET); el estado CHRG del
+ * TP4056 no está cableado.
+ *
+ * Calibración (comando desde calib_bat_queue): sin batería, se aplica una tensión
+ * conocida en BAT+ y factor = V_ref / V_medida. Se persiste en NVS.
  */
 
 #include "task_power.h"
 #include "app_shared.h"
+#include "sensor_filter.h"
 #include "drv_ads1115.h"
 #include "driver/gpio.h"
+#include "nvs.h"
 #include "esp_log.h"
 
 /*******************************************
@@ -24,8 +35,11 @@
 #define BAT_ADC_PGA          ADS1115_PGA_4_096V
 #define BAT_ADC_VREF         4.096f
 #define BAT_DIVIDER_RATIO    2.0f              /* Divisor resistivo R12-R13 (=AJUSTE_BAT) */
-#define BAT_CAL_FACTOR       1.0f              /* Ajuste fino de calibración */
-#define BAT_NSAMP            5                 /* Muestras a promediar */
+#define BAT_CAL_DEFAULT      1.0f              /* Factor de calibración sin calibrar */
+#define BAT_CAL_MIN          0.9f
+#define BAT_CAL_MAX          1.1f
+#define BAT_NSAMP            10                /* Muestras de la ráfaga */
+#define BAT_TRIM             2                 /* Muestras descartadas en cada extremo */
 
 /* GPIO segun cableado (conector J3 de la placa CargadorBatLitio1s_SCH_V3). */
 #define BAT_GPIO_PLUG        GPIO_NUM_35       /* Entrada: VCC_DET, presencia de alimentación externa (GPIO35 solo-entrada) */
@@ -35,15 +49,19 @@
 
 /* Tiempos (referencia: apagar cargador y esperar >650ms para medir en vacío) */
 #define BAT_SETTLE_MS        650
-#define BAT_SAMPLE_GAP_MS    10
 #define BAT_PERIOD_PLUG_MS   10000             /* Cadencia con alimentación externa */
 #define BAT_PERIOD_NOPLUG_MS 60000             /* Cadencia a batería */
 
-/* Rango de validez (fuera de esto → sin batería / error de lectura) */
+/* Rango de una celda presente (fuera de esto → sin batería) */
 #define BAT_V_MAX_VALID      4.35f
 #define BAT_V_MIN_VALID      2.50f
 
+#define BAT_NVS_NAMESPACE    "sensor_cal"
+#define BAT_NVS_KEY          "bat_k"
+
 static const char *TAG = "TASK_POWER";
+
+static float bat_cal_factor = BAT_CAL_DEFAULT;
 
 /**
  * @brief Punto de la tabla de estado de carga: tensión de reposo → porcentaje.
@@ -107,8 +125,97 @@ static void power_init(void)
 
     gpio_set_level(BAT_GPIO_CHARGER_EN, BAT_CHARGER_ON);
 
-    /* El ADS1115 lo inicializa task_sensor; llamada defensiva idempotente. */
-    drv_ads1115_init();
+    bool calibrated = false;
+    nvs_handle_t h;
+    if (nvs_open(BAT_NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        float k = 0.0f;
+        size_t len = sizeof(k);
+        if (nvs_get_blob(h, BAT_NVS_KEY, &k, &len) == ESP_OK && len == sizeof(k)) {
+            bat_cal_factor = k;
+            calibrated = true;
+        }
+        nvs_close(h);
+    }
+    if (!calibrated) {
+        ESP_LOGW(TAG, "Bateria sin calibrar, factor=%.3f", bat_cal_factor);
+    }
+}
+
+/**
+ * @brief Lee la tensión en AIN3 en vacío (cargador apagado), sin aplicar divisor ni calibración.
+ */
+static esp_err_t power_read_vain(bool plug, float *v_ain)
+{
+    /* Apagar el cargador y esperar a que se descarguen las capacidades. */
+    gpio_set_level(BAT_GPIO_CHARGER_EN, BAT_CHARGER_OFF);
+    vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
+
+    float samples[BAT_NSAMP];
+    esp_err_t ret = ESP_OK;
+    for (int i = 0; i < BAT_NSAMP && ret == ESP_OK; i++) {
+        int16_t raw = 0;
+        ret = drv_ads1115_read_channel(BAT_ADC_CHANNEL, BAT_ADC_PGA, BAT_ADC_VREF,
+                                       &raw, &samples[i]);
+    }
+
+    /* Restaurar el cargador solo si hay alimentación externa. */
+    gpio_set_level(BAT_GPIO_CHARGER_EN, plug ? BAT_CHARGER_ON : BAT_CHARGER_OFF);
+
+    if (ret == ESP_OK) {
+        *v_ain = sensor_filter_trimmed_mean(samples, BAT_NSAMP, BAT_TRIM);
+    }
+    return ret;
+}
+
+static void power_calibrate(const calib_cmd_t *cmd)
+{
+    calib_ack_t ack = { .cmd = *cmd, .value = 0.0f, .ok = false, .err = CALIB_ERR_NONE };
+
+    if (cmd->action == CALIB_ACTION_RESET) {
+        ack.value = BAT_CAL_DEFAULT;
+    } else {
+        float v_ain = 0.0f;
+        if (power_read_vain(gpio_get_level(BAT_GPIO_PLUG), &v_ain) != ESP_OK || v_ain <= 0.0f) {
+            ack.err = CALIB_ERR_LECTURA;
+        } else {
+            ack.value = cmd->ref / (v_ain * BAT_DIVIDER_RATIO);
+            if (ack.value < BAT_CAL_MIN || ack.value > BAT_CAL_MAX) {
+                ESP_LOGW(TAG, "Calibracion bateria rechazada: factor=%.4f fuera de [%.2f, %.2f]",
+                         ack.value, BAT_CAL_MIN, BAT_CAL_MAX);
+                ack.err = CALIB_ERR_RANGO;
+            }
+        }
+    }
+
+    if (ack.err == CALIB_ERR_NONE) {
+        nvs_handle_t h;
+        esp_err_t ret = nvs_open(BAT_NVS_NAMESPACE, NVS_READWRITE, &h);
+        if (ret == ESP_OK) {
+            if (cmd->action == CALIB_ACTION_RESET) {
+                ret = nvs_erase_key(h, BAT_NVS_KEY);
+                if (ret == ESP_ERR_NVS_NOT_FOUND) {
+                    ret = ESP_OK;
+                }
+            } else {
+                ret = nvs_set_blob(h, BAT_NVS_KEY, &ack.value, sizeof(ack.value));
+            }
+            if (ret == ESP_OK) {
+                ret = nvs_commit(h);
+            }
+            nvs_close(h);
+        }
+        if (ret == ESP_OK) {
+            bat_cal_factor = ack.value;
+        } else {
+            ESP_LOGE(TAG, "Error al guardar calibracion de bateria: %s", esp_err_to_name(ret));
+            ack.err = CALIB_ERR_NVS;
+        }
+    }
+
+    ack.ok = (ack.err == CALIB_ERR_NONE);
+    ESP_LOGI(TAG, "Calibracion bateria accion=%d ref=%.3f V -> err=%d factor=%.4f",
+             cmd->action, cmd->ref, ack.err, ack.value);
+    xQueueSend(calib_ack_queue, &ack, 0);
 }
 
 /**
@@ -120,37 +227,21 @@ static void power_measure(bool *plug_out)
     bool plug = gpio_get_level(BAT_GPIO_PLUG);
     *plug_out = plug;
 
-    /* Apagar el cargador y esperar a que se descarguen las capacidades. */
-    gpio_set_level(BAT_GPIO_CHARGER_EN, BAT_CHARGER_OFF);
-    vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
-
-    float acum = 0.0f;
-    bool ok = true;
-    for (int i = 0; i < BAT_NSAMP; i++) {
-        int16_t raw = 0;
-        float v_ain = 0.0f;
-        if (drv_ads1115_read_channel(BAT_ADC_CHANNEL, BAT_ADC_PGA, BAT_ADC_VREF,
-                                     &raw, &v_ain) == ESP_OK) {
-            acum += v_ain;
-        } else {
-            ok = false;
-        }
-        vTaskDelay(pdMS_TO_TICKS(BAT_SAMPLE_GAP_MS));
-    }
-
-    /* Restaurar el cargador solo si hay alimentación externa. */
-    gpio_set_level(BAT_GPIO_CHARGER_EN, plug ? BAT_CHARGER_ON : BAT_CHARGER_OFF);
-
-    float v_bat = (acum / (float)BAT_NSAMP) * BAT_DIVIDER_RATIO * BAT_CAL_FACTOR;
+    float v_ain = 0.0f;
+    bool ok = power_read_vain(plug, &v_ain) == ESP_OK;
 
     power_event_t evt = {0};
-    evt.battery_voltage = v_bat;
-    evt.valid = ok && (v_bat >= BAT_V_MIN_VALID) && (v_bat <= BAT_V_MAX_VALID);
-    evt.battery_percent = evt.valid ? bat_percent_from_voltage(v_bat) : 0;
+    evt.valid = ok;
+    if (ok) {
+        evt.battery_voltage = v_ain * BAT_DIVIDER_RATIO * bat_cal_factor;
+    }
+    evt.present = ok && (evt.battery_voltage >= BAT_V_MIN_VALID) &&
+                  (evt.battery_voltage <= BAT_V_MAX_VALID);
+    evt.battery_percent = evt.present ? bat_percent_from_voltage(evt.battery_voltage) : 0;
     evt.charging = plug;
 
-    ESP_LOGI(TAG, "Bateria: %.3f V | %u%% | charging=%d | valid=%d",
-             evt.battery_voltage, evt.battery_percent, evt.charging, evt.valid);
+    ESP_LOGI(TAG, "Bateria: %.3f V | %u%% | charging=%d | present=%d | valid=%d",
+             evt.battery_voltage, evt.battery_percent, evt.charging, evt.present, evt.valid);
 
     xQueueOverwrite(power_event_queue, &evt);
     if (power_event_mqtt_queue != NULL) {
@@ -163,7 +254,11 @@ static void power_run(void)
     bool plug = false;
     power_measure(&plug);
 
-    vTaskDelay(pdMS_TO_TICKS(plug ? BAT_PERIOD_PLUG_MS : BAT_PERIOD_NOPLUG_MS));
+    calib_cmd_t cmd;
+    if (xQueueReceive(calib_bat_queue, &cmd,
+                      pdMS_TO_TICKS(plug ? BAT_PERIOD_PLUG_MS : BAT_PERIOD_NOPLUG_MS)) == pdTRUE) {
+        power_calibrate(&cmd);
+    }
 }
 
 void task_power(void *pvParameters)

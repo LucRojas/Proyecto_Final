@@ -3,6 +3,7 @@ idf_component_register(
     SRCS
 
         "app.c"
+        "sensor_filter.c"
 
         "tasks/task_system.c"
         "tasks/task_sensor.c"

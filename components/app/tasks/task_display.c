@@ -70,9 +70,9 @@ static void display_draw_sensors(const sensor_data_t *data, EventBits_t bits)
     u8g2_DrawStr(u8g2, 2, DISPLAY_Y_TEMP, line);
     snprintf(line, sizeof(line), "pH:   %6.2f", data->ph);
     u8g2_DrawStr(u8g2, 2, DISPLAY_Y_PH, line);
-    snprintf(line, sizeof(line), "TDS:  %6.2f V", data->tds_ppm);
+    snprintf(line, sizeof(line), "TDS:  %6.0f ppm", data->tds_ppm);
     u8g2_DrawStr(u8g2, 2, DISPLAY_Y_TDS, line);
-    snprintf(line, sizeof(line), "Turb: %6.2f V", data->turbidez_ntu);
+    snprintf(line, sizeof(line), "Turb: %6.0f NTU", data->turbidez_ntu);
     u8g2_DrawStr(u8g2, 2, DISPLAY_Y_TURBIDEZ, line);
 
     drv_ssd1306_update();

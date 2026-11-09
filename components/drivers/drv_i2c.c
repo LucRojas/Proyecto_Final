@@ -51,8 +51,10 @@ esp_err_t drv_i2c_write(uint8_t addr, const uint8_t *data, size_t len)
         .scl_speed_hz = I2C_MASTER_FREQ_HZ,
     };
 
-    ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle));
-    esp_err_t ret = i2c_master_transmit(dev_handle, data, len, -1);
+    esp_err_t ret = i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle);
+    if (ret != ESP_OK) return ret;
+
+    ret = i2c_master_transmit(dev_handle, data, len, I2C_MASTER_TIMEOUT_MS);
     i2c_master_bus_rm_device(dev_handle);
 
     return ret;
@@ -69,8 +71,10 @@ esp_err_t drv_i2c_read(uint8_t addr, uint8_t *data, size_t len)
         .scl_speed_hz = I2C_MASTER_FREQ_HZ,
     };
 
-    ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle));
-    esp_err_t ret = i2c_master_receive(dev_handle, data, len, -1);
+    esp_err_t ret = i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle);
+    if (ret != ESP_OK) return ret;
+
+    ret = i2c_master_receive(dev_handle, data, len, I2C_MASTER_TIMEOUT_MS);
     i2c_master_bus_rm_device(dev_handle);
 
     return ret;
@@ -87,9 +91,10 @@ esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t le
         .scl_speed_hz = I2C_MASTER_FREQ_HZ,
     };
 
-    ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle));
+    esp_err_t ret = i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, &dev_handle);
+    if (ret != ESP_OK) return ret;
 
-    esp_err_t ret = i2c_master_transmit_receive(dev_handle, &reg, 1, data, len, -1);
+    ret = i2c_master_transmit_receive(dev_handle, &reg, 1, data, len, I2C_MASTER_TIMEOUT_MS);
     i2c_master_bus_rm_device(dev_handle);
 
     return ret;

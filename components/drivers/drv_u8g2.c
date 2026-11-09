@@ -19,10 +19,15 @@
 #include "drv_u8g2.h"
 #include "drv_i2c.h"
 
-static const char *TAG = "DRV_U8G2";
-
 /** Estructura global que mantiene la configuración de pines del display */
-static drv_u8g2_t drv_u8g2;
+static drv_u8g2_t drv_u8g2 = {
+    .clk = GPIO_NUM_NC,
+    .mosi = GPIO_NUM_NC,
+    .sda = GPIO_NUM_NC,
+    .cs = GPIO_NUM_NC,
+    .reset = GPIO_NUM_NC,
+    .dc = GPIO_NUM_NC,
+};
 
 
 void drv_u8g2_init(drv_u8g2_t drv_u8g2_param) {
