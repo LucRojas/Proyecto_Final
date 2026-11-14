@@ -5,6 +5,10 @@
  * Por canal analógico: ráfaga de muestras -> media recortada -> EMA (en tensión)
  * -> conversión a unidad física con compensación por temperatura.
  * Los parámetros de calibración se guardan en NVS (namespace "sensor_cal").
+ *
+ * Con alimentación externa mide cada 2 s y a batería cada 10 s. El EMA se define por
+ * su constante de tiempo: alpha = 1 - exp(-T/tau) se recalcula con el período T de
+ * cada modo, de modo que el filtrado en segundos es el mismo en ambos.
  */
 
 #include "task_sensor.h"
@@ -14,8 +18,12 @@
 #include "drv_ds18b20.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
-#define TASK_SENSOR_PERIOD_MS 2000
+#include <math.h>
+
+#define TASK_SENSOR_PERIOD_MS     2000
+#define TASK_SENSOR_PERIOD_BAT_MS 10000
 
 #define SENSOR_CHANNEL_TDS      0
 #define SENSOR_CHANNEL_PH       1
@@ -28,9 +36,10 @@
 #define SENSOR_TRIM  2
 
 /* alpha = T / (tau + T), con T = 2 s */
-#define SENSOR_EMA_ALPHA_PH   0.17f /* tau ~ 10 s */
-#define SENSOR_EMA_ALPHA_TDS  0.17f /* tau ~ 10 s */
-#define SENSOR_EMA_ALPHA_TURB 0.25f /* tau ~ 6 s */
+/* Constantes de tiempo del EMA (con T = 2 s equivalen a alpha = 0,17 / 0,17 / 0,25) */
+#define SENSOR_EMA_TAU_PH_S   10.7f
+#define SENSOR_EMA_TAU_TDS_S  10.7f
+#define SENSOR_EMA_TAU_TURB_S 7.0f
 
 #define SENSOR_DS18B20_GPIO       GPIO_NUM_4
 #define SENSOR_DS18B20_RESOLUTION 12
@@ -114,12 +123,15 @@ static sensor_state_t state;
 static sensor_data_t working;
 static drv_ds18b20_handle_t ds18b20_handle;
 static TickType_t last_wake;
+static bool low_power;
+
+static void sensor_set_mode(bool bat);
 static sensor_cal_t cal;
 static float temp_comp_c;
 
-static sensor_channel_t ch_ph   = { .channel = SENSOR_CHANNEL_PH,       .ema = { .alpha = SENSOR_EMA_ALPHA_PH } };
-static sensor_channel_t ch_tds  = { .channel = SENSOR_CHANNEL_TDS,      .ema = { .alpha = SENSOR_EMA_ALPHA_TDS } };
-static sensor_channel_t ch_turb = { .channel = SENSOR_CHANNEL_TURBIDEZ, .ema = { .alpha = SENSOR_EMA_ALPHA_TURB } };
+static sensor_channel_t ch_ph   = { .channel = SENSOR_CHANNEL_PH };
+static sensor_channel_t ch_tds  = { .channel = SENSOR_CHANNEL_TDS };
+static sensor_channel_t ch_turb = { .channel = SENSOR_CHANNEL_TURBIDEZ };
 
 /*******************************************
  *      CALIBRACIÓN (NVS)
@@ -440,12 +452,56 @@ static void sensor_init(void)
     cal_load();
     ESP_LOGW(TAG, "pH y TDS en el mismo recipiente interfieren (lazo de masa sin aislacion)");
 
+    sensor_set_mode(xEventGroupGetBits(system_state_event_group) & SYSTEM_ALIM_BIT_BATERIA);
+}
+
+static float sensor_ema_alpha(uint32_t period_ms, float tau_s)
+{
+    return 1.0f - expf(-((float)period_ms / 1000.0f) / tau_s);
+}
+
+static TickType_t sensor_period(void)
+{
+    return pdMS_TO_TICKS(low_power ? TASK_SENSOR_PERIOD_BAT_MS : TASK_SENSOR_PERIOD_MS);
+}
+
+/**
+ * @brief Ajusta el filtro de cada canal al período del modo y fuerza una medición inmediata.
+ */
+static void sensor_set_mode(bool bat)
+{
+    uint32_t period_ms = bat ? TASK_SENSOR_PERIOD_BAT_MS : TASK_SENSOR_PERIOD_MS;
+    ch_ph.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_PH_S);
+    ch_tds.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_TDS_S);
+    ch_turb.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_TURB_S);
+    low_power = bat;
+    last_wake = xTaskGetTickCount() - sensor_period();
+}
+
+/**
+ * @brief Espera el período de medición. Un cambio de fuente interrumpe la espera
+ *        y la medición se hace en ese momento con el período del modo nuevo.
+ */
+static void sensor_wait_period(void)
+{
+    EventBits_t other = low_power ? SYSTEM_ALIM_BIT_EXTERNA : SYSTEM_ALIM_BIT_BATERIA;
+    TickType_t elapsed = xTaskGetTickCount() - last_wake;
+
+    if (elapsed < sensor_period()) {
+        EventBits_t bits = xEventGroupWaitBits(system_state_event_group, other, pdFALSE, pdFALSE,
+                                               sensor_period() - elapsed);
+        if (bits & other) {
+            sensor_set_mode(!low_power);
+        }
+    } else if (xEventGroupGetBits(system_state_event_group) & other) {
+        sensor_set_mode(!low_power);
+    }
     last_wake = xTaskGetTickCount();
 }
 
 static void sensor_state_idle(void)
 {
-    vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TASK_SENSOR_PERIOD_MS));
+    sensor_wait_period();
 
     EventBits_t bits = xEventGroupGetBits(system_state_event_group);
     if (bits & SYSTEM_STATE_BIT_ERROR) {
@@ -457,6 +513,7 @@ static void sensor_state_idle(void)
 
 static void sensor_state_medir(void)
 {
+    working.t_us = esp_timer_get_time();
     working.valid_temp = (ds18b20_handle != NULL) &&
         (drv_ds18b20_read_temperature(ds18b20_handle, &working.temperatura_c) == ESP_OK);
 

@@ -9,6 +9,7 @@
 #include "drv_flash.h"
 #include "drv_i2c.h"
 #include "drv_ads1115.h"
+#include "drv_power.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "task_system.h"
@@ -31,8 +32,6 @@
 #define TASK_MQTT_STACK    6144
 #define TASK_MQTT_PRIO     4
 
-#define CALIB_QUEUE_LEN 4
-
 static const char *TAG = "APP";
 
 QueueHandle_t sensor_data_queue;
@@ -47,6 +46,8 @@ QueueHandle_t power_event_display_queue;
 QueueHandle_t calib_cmd_queue;
 QueueHandle_t calib_bat_queue;
 QueueHandle_t calib_ack_queue;
+
+QueueSetHandle_t mqtt_queue_set;
 
 static void app_nvs_init(void)
 {
@@ -64,6 +65,9 @@ void app_init(void)
 {
     app_nvs_init();
     drv_flash_init();
+    if (drv_power_init() != ESP_OK) {
+        ESP_LOGE(TAG, "Error al inicializar los GPIO de alimentacion");
+    }
     drv_i2c_init();
     if (drv_ads1115_init() != ESP_OK) {
         ESP_LOGE(TAG, "ADS1115 no inicializado: sensores analogicos y bateria sin lectura");
@@ -81,6 +85,11 @@ void app_init(void)
     calib_cmd_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
     calib_bat_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
     calib_ack_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_ack_t));
+
+    mqtt_queue_set = xQueueCreateSet(1 + 1 + CALIB_QUEUE_LEN);
+    xQueueAddToSet(sensor_data_mqtt_queue, mqtt_queue_set);
+    xQueueAddToSet(power_event_mqtt_queue, mqtt_queue_set);
+    xQueueAddToSet(calib_ack_queue, mqtt_queue_set);
 
     xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
     xTaskCreate(task_sensor, "task_sensor", TASK_SENSOR_STACK, NULL, TASK_SENSOR_PRIO, NULL);

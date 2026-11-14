@@ -1,6 +1,6 @@
 /**
  * @file task_system.h
- * @brief Tarea principal: máquina de estados del sistema (ACTIVO/REPOSO/ERROR).
+ * @brief Tarea principal: máquina de estados del sistema (ACTIVO/BAT_BAJA/ERROR).
  */
 
 #ifndef TASK_SYSTEM_H

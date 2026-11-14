@@ -19,6 +19,7 @@
 // --------------------------------------------------------------------------
 // Includes
 // --------------------------------------------------------------------------
+#include <stdbool.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -58,6 +59,17 @@ esp_err_t drv_wifi_init(void);
  * @return Estado actual (ver drv_wifi_status_t).
  */
 drv_wifi_status_t drv_wifi_get_status(void);
+
+/**
+ * @brief Selecciona el ahorro de energía de la estación.
+ *
+ * Normal: modem-sleep mínimo (despierta en cada DTIM). Bajo consumo: modem-sleep
+ * máximo (despierta cada WIFI_LISTEN_INTERVAL beacons). La conexión se mantiene
+ * en ambos casos. Puede llamarse antes de drv_wifi_init(): se aplica al iniciar.
+ *
+ * @param low_power true para el modo de bajo consumo.
+ */
+void drv_wifi_set_power_save(bool low_power);
 
 #ifdef __cplusplus
 }

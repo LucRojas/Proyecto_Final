@@ -11,7 +11,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TASK_DISPLAY_RX_TIMEOUT_MS 200
+#define TASK_DISPLAY_RX_TIMEOUT_MS     200
+#define TASK_DISPLAY_SPLASH_STEP_MS    400
+#define TASK_DISPLAY_SPLASH_MIN_MS     3000 /* duración mínima de la pantalla de inicio */
 
 #define DISPLAY_W           128
 #define DISPLAY_H           64
@@ -49,19 +51,23 @@ static connect_event_t conn;
 static bool have_sensor;
 static bool have_power;
 static bool have_conn;
+static TickType_t splash_start;
 
 static void display_text_centered(const char *s, int16_t cx, int16_t y)
 {
     u8g2_DrawUTF8(u8g2, cx - u8g2_GetUTF8Width(u8g2, s) / 2, y, s);
 }
 
-static void display_draw_splash(void)
+static void display_draw_splash(uint8_t dots)
 {
+    static const char *const seq[] = {".", "..", "..."};
+
     u8g2_ClearBuffer(u8g2);
     u8g2_SetFont(u8g2, DISPLAY_FONT_TITLE);
-    display_text_centered("Calidad de agua", DISPLAY_W / 2, 28);
-    u8g2_SetFont(u8g2, DISPLAY_FONT_SMALL);
-    display_text_centered("Iniciando...", DISPLAY_W / 2, 44);
+    display_text_centered("Medidor", DISPLAY_W / 2, 22);
+    display_text_centered("Calidad de agua", DISPLAY_W / 2, 36);
+    int16_t x = (DISPLAY_W - u8g2_GetStrWidth(u8g2, "...")) / 2;
+    u8g2_DrawStr(u8g2, x, 52, seq[dots]);
     drv_ssd1306_update();
 }
 
@@ -76,7 +82,8 @@ static void display_init(void)
     }
 
     u8g2_SetFontMode(u8g2, 1);
-    display_draw_splash();
+    display_draw_splash(0);
+    splash_start = xTaskGetTickCount();
 }
 
 static void display_draw_wifi(void)
@@ -133,11 +140,11 @@ static void display_draw_battery(void)
 
 static void display_draw_state_tag(EventBits_t bits)
 {
-    if (!(bits & SYSTEM_STATE_BIT_REPOSO)) {
+    if (!(bits & SYSTEM_STATE_BIT_BAT_BAJA)) {
         return;
     }
 
-    const char *tag = "REPOSO";
+    const char *tag = "BAT BAJA";
     u8g2_SetFont(u8g2, DISPLAY_FONT_SMALL);
     int16_t w = u8g2_GetStrWidth(u8g2, tag) + 6;
     int16_t x = (DISPLAY_W - w) / 2;
@@ -248,10 +255,23 @@ static void display_run(void)
     display_state_t prev = state;
     if (bits & SYSTEM_STATE_BIT_ERROR) {
         state = DISPLAY_STATE_ERROR;
-    } else if (have_sensor) {
+    } else if (have_sensor &&
+               xTaskGetTickCount() - splash_start >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_MIN_MS)) {
         state = DISPLAY_STATE_ACTUALIZAR;
     } else {
         state = DISPLAY_STATE_SIN_DATOS;
+    }
+
+    if (state == DISPLAY_STATE_SIN_DATOS) {
+        static uint8_t dots;
+        static TickType_t last_step;
+        TickType_t now = xTaskGetTickCount();
+        if (now - last_step >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_STEP_MS)) {
+            last_step = now;
+            dots = (dots + 1) % 3;
+            display_draw_splash(dots);
+        }
+        return;
     }
 
     if (!changed && state == prev) {

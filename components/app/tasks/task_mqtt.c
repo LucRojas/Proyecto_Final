@@ -7,10 +7,16 @@
  * de estado, publica "online" (retenido) al conectar y serializa a JSON las
  * mediciones que recibe por las colas de fan-out.
  *
+ * La conexión se mantiene en ambos modos de alimentación (a batería el WiFi opera
+ * en modem-sleep máximo) y cada medición se publica al obtenerse.
+ *
+ * ts: hora de la medición en ms desde la época Unix (UTC), sincronizada por SNTP.
+ * Se omite mientras la hora no esté sincronizada.
+ *
  * Contrato de tópicos (device id = "agua01"):
  *   wq/agua01/status            -> "online"/"offline" (LWT, QoS1, retenido)
- *   wq/agua01/telemetry/sensors -> {temp_c, ph, tds_ppm, ntu, valid_temp, valid_ph, valid_tds, valid_ntu, valid}
- *   wq/agua01/telemetry/power   -> {v, pct, charging, present, valid}
+ *   wq/agua01/telemetry/sensors -> {ts, temp_c, ph, tds_ppm, ntu, valid_temp, valid_ph, valid_tds, valid_ntu, valid}
+ *   wq/agua01/telemetry/power   -> {ts, v, pct, charging, present, valid}
  *   wq/agua01/cmd/calib         <- {"sensor":"ph","point":4|7|10[,"ph":<pH real del buffer>]}
  *                                  | {"sensor":"tds","ec":1413} | {"sensor":"turb","point":"clear"}
  *                                  | {"sensor":"bat"[,"v":<tensión real en BAT+>]}
@@ -30,9 +36,12 @@
 #include "cJSON.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_netif_sntp.h"
 
 #include <string.h>
 #include <math.h>
+#include <sys/time.h>
 
 #define DEVICE_ID "agua01"
 
@@ -48,7 +57,10 @@
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_ONLINE  "online"
 
-#define MQTT_WIFI_POLL_MS 500
+#define MQTT_WIFI_POLL_MS 1000  /* espera de la conexión WiFi antes de arrancar el cliente */
+
+#define SNTP_SERVER          "pool.ntp.org"
+#define TIME_VALID_MIN_EPOCH 1700000000 /* hora anterior a esta: no sincronizada */
 
 #define CALIB_PH_MAX_DEV  0.5   /* desvío máximo del pH real respecto del punto nominal */
 #define CALIB_BAT_V_DEF   5.0   /* tensión de referencia por defecto aplicada en BAT+ */
@@ -59,6 +71,8 @@ static const char *TAG = "TASK_MQTT";
 
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
+static bool s_client_started;
+static bool s_sntp_started;
 
 /**
  * @brief Carga la configuración del broker desde NVS, con valores por defecto.
@@ -242,25 +256,48 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
 /**
  * @brief Publica un objeto JSON en un tópico y libera la cadena.
  */
-static void mqtt_publish_json(const char *topic, cJSON *root)
+static void mqtt_publish_json(const char *topic, cJSON *root, int qos)
 {
     if (root == NULL) {
         return;
     }
     char *payload = cJSON_PrintUnformatted(root);
     if (payload != NULL) {
-        esp_mqtt_client_publish(s_client, topic, payload, 0, 0, 0);
+        esp_mqtt_client_publish(s_client, topic, payload, 0, qos, 0);
         cJSON_free(payload);
     }
     cJSON_Delete(root);
 }
 
-static void mqtt_publish_sensors(const sensor_data_t *s)
+static bool mqtt_time_valid(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec >= TIME_VALID_MIN_EPOCH;
+}
+
+/**
+ * @brief Agrega "ts" (ms Unix) a partir del instante monotónico de la medición.
+ */
+static void mqtt_add_ts(cJSON *root, int64_t t_us)
+{
+    if (!mqtt_time_valid()) {
+        return;
+    }
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    int64_t now_ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+    int64_t age_ms = (esp_timer_get_time() - t_us) / 1000;
+    cJSON_AddNumberToObject(root, "ts", (double)(now_ms - age_ms));
+}
+
+static void mqtt_publish_sensors(const sensor_data_t *s, int qos)
 {
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
         return;
     }
+    mqtt_add_ts(root, s->t_us);
     cJSON_AddNumberToObject(root, "temp_c", s->temperatura_c);
     cJSON_AddNumberToObject(root, "ph", s->ph);
     cJSON_AddNumberToObject(root, "tds_ppm", s->tds_ppm);
@@ -270,21 +307,22 @@ static void mqtt_publish_sensors(const sensor_data_t *s)
     cJSON_AddBoolToObject(root, "valid_tds", s->valid_tds);
     cJSON_AddBoolToObject(root, "valid_ntu", s->valid_ntu);
     cJSON_AddBoolToObject(root, "valid", s->valid);
-    mqtt_publish_json(TOPIC_SENSORS, root);
+    mqtt_publish_json(TOPIC_SENSORS, root, qos);
 }
 
-static void mqtt_publish_power(const power_event_t *p)
+static void mqtt_publish_power(const power_event_t *p, int qos)
 {
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
         return;
     }
+    mqtt_add_ts(root, p->t_us);
     cJSON_AddNumberToObject(root, "v", p->battery_voltage);
     cJSON_AddNumberToObject(root, "pct", p->battery_percent);
     cJSON_AddBoolToObject(root, "charging", p->charging);
     cJSON_AddBoolToObject(root, "present", p->present);
     cJSON_AddBoolToObject(root, "valid", p->valid);
-    mqtt_publish_json(TOPIC_POWER, root);
+    mqtt_publish_json(TOPIC_POWER, root, qos);
 }
 
 static void mqtt_publish_calib_ack(const calib_ack_t *a)
@@ -302,10 +340,10 @@ static void mqtt_publish_calib_ack(const calib_ack_t *a)
     if (!a->ok) {
         cJSON_AddStringToObject(root, "error", mqtt_calib_err_text(a->err));
     }
-    mqtt_publish_json(TOPIC_CALIB_ACK, root);
+    mqtt_publish_json(TOPIC_CALIB_ACK, root, 1);
 }
 
-static void mqtt_start_client(void)
+static void mqtt_init_client(void)
 {
     static char uri[128];
     static char user[48];
@@ -334,43 +372,63 @@ static void mqtt_start_client(void)
         return;
     }
     esp_mqtt_client_register_event(s_client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
+    ESP_LOGI(TAG, "Cliente MQTT configurado (%s)", uri);
+}
+
+/**
+ * @brief Arranca SNTP y el cliente MQTT la primera vez que hay WiFi.
+ *        Luego el cliente se reconecta solo ante cortes de la red.
+ */
+static void mqtt_link_service(void)
+{
+    if (s_client_started || drv_wifi_get_status() != DRV_WIFI_STATUS_CONECTADO) {
+        return;
+    }
+    if (!s_sntp_started) {
+        esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(SNTP_SERVER);
+        s_sntp_started = esp_netif_sntp_init(&sntp_cfg) == ESP_OK;
+    }
     esp_mqtt_client_start(s_client);
-    ESP_LOGI(TAG, "Cliente MQTT iniciado (%s)", uri);
+    s_client_started = true;
+}
+
+static void mqtt_run(void)
+{
+    mqtt_link_service();
+
+    /* Hasta arrancar el cliente se consulta el WiFi; luego solo se espera a las colas. */
+    TickType_t timeout = s_client_started ? portMAX_DELAY : pdMS_TO_TICKS(MQTT_WIFI_POLL_MS);
+    QueueSetMemberHandle_t member = xQueueSelectFromSet(mqtt_queue_set, timeout);
+
+    if (member == sensor_data_mqtt_queue) {
+        sensor_data_t sensors;
+        if (xQueueReceive(sensor_data_mqtt_queue, &sensors, 0) == pdTRUE && s_connected) {
+            mqtt_publish_sensors(&sensors, 0);
+        }
+    } else if (member == power_event_mqtt_queue) {
+        power_event_t power;
+        if (xQueueReceive(power_event_mqtt_queue, &power, 0) == pdTRUE && s_connected) {
+            mqtt_publish_power(&power, 0);
+        }
+    } else if (member == calib_ack_queue) {
+        calib_ack_t ack;
+        if (xQueueReceive(calib_ack_queue, &ack, 0) == pdTRUE && s_connected) {
+            mqtt_publish_calib_ack(&ack);
+        }
+    }
 }
 
 void task_mqtt(void *pvParameters)
 {
     (void)pvParameters;
 
-    /* Esperar a tener conectividad antes de arrancar el cliente. */
-    while (drv_wifi_get_status() != DRV_WIFI_STATUS_CONECTADO) {
-        vTaskDelay(pdMS_TO_TICKS(MQTT_WIFI_POLL_MS));
-    }
-
-    mqtt_start_client();
+    mqtt_init_client();
     if (s_client == NULL) {
         vTaskDelete(NULL);
         return;
     }
 
-    sensor_data_t sensors;
-    power_event_t power;
-    calib_ack_t ack;
-
     while (1) {
-        /* Bloquea hasta 1 s esperando una nueva medición de sensores. */
-        if (xQueueReceive(sensor_data_mqtt_queue, &sensors, pdMS_TO_TICKS(1000)) == pdTRUE &&
-            s_connected) {
-            mqtt_publish_sensors(&sensors);
-        }
-        /* Chequeo no bloqueante del evento de batería. */
-        if (xQueueReceive(power_event_mqtt_queue, &power, 0) == pdTRUE && s_connected) {
-            mqtt_publish_power(&power);
-        }
-        while (xQueueReceive(calib_ack_queue, &ack, 0) == pdTRUE) {
-            if (s_connected) {
-                mqtt_publish_calib_ack(&ack);
-            }
-        }
+        mqtt_run();
     }
 }

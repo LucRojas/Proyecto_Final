@@ -24,5 +24,8 @@ idf_component_register(
         mqtt
         json
         nvs_flash
+        esp_netif
+        esp_timer
+        lwip
 
 )

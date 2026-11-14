@@ -29,6 +29,7 @@ typedef struct {
     bool valid_tds;
     bool valid_ntu;
     bool valid; /* AND de los valid_* */
+    int64_t t_us; /* instante de la medición (esp_timer, monotónico) */
 } sensor_data_t;
 
 /**
@@ -40,6 +41,7 @@ typedef struct {
     bool charging;
     bool present; /* tensión dentro del rango de una celda: hay batería conectada */
     bool valid;   /* lectura del ADC exitosa */
+    int64_t t_us; /* instante de la medición (esp_timer, monotónico) */
 } power_event_t;
 
 /**
@@ -104,14 +106,19 @@ typedef struct {
  */
 typedef enum {
     SYSTEM_STATE_ACTIVO = 0,
-    SYSTEM_STATE_REPOSO,
+    SYSTEM_STATE_BAT_BAJA,
     SYSTEM_STATE_ERROR,
 } system_state_t;
 
 #define SYSTEM_STATE_BIT_ACTIVO (1 << 0)
-#define SYSTEM_STATE_BIT_REPOSO (1 << 1)
+#define SYSTEM_STATE_BIT_BAT_BAJA (1 << 1)
 #define SYSTEM_STATE_BIT_ERROR  (1 << 2)
-#define SYSTEM_STATE_BIT_ALL    (SYSTEM_STATE_BIT_ACTIVO | SYSTEM_STATE_BIT_REPOSO | SYSTEM_STATE_BIT_ERROR)
+#define SYSTEM_STATE_BIT_ALL    (SYSTEM_STATE_BIT_ACTIVO | SYSTEM_STATE_BIT_BAT_BAJA | SYSTEM_STATE_BIT_ERROR)
+
+/* Fuente de alimentación (independiente del estado): con batería opera en bajo consumo. */
+#define SYSTEM_ALIM_BIT_EXTERNA (1 << 3)
+#define SYSTEM_ALIM_BIT_BATERIA (1 << 4)
+#define SYSTEM_ALIM_BIT_ALL     (SYSTEM_ALIM_BIT_EXTERNA | SYSTEM_ALIM_BIT_BATERIA)
 
 extern QueueHandle_t sensor_data_queue;
 extern QueueHandle_t power_event_queue;
@@ -126,9 +133,14 @@ extern QueueHandle_t power_event_mqtt_queue;
 /* Fan-out de batería hacia task_display (power_event_queue la consume task_system). */
 extern QueueHandle_t power_event_display_queue;
 
+#define CALIB_QUEUE_LEN 4
+
 extern QueueHandle_t calib_cmd_queue;     /* -> task_sensor */
 extern QueueHandle_t calib_bat_queue;     /* -> task_power */
 extern QueueHandle_t calib_ack_queue;
+
+/* Conjunto de las colas que consume task_mqtt (sensores, batería y acks). */
+extern QueueSetHandle_t mqtt_queue_set;
 
 #ifdef __cplusplus
 }

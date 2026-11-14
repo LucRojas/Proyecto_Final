@@ -40,6 +40,7 @@ static const char *TAG = "DRV_WIFI";
 #define WIFI_SCAN_MAX_APS  20
 #define WIFI_SCAN_ACTIVE_MAX_MS 80
 #define WIFI_SCAN_HOME_DWELL_MS 100
+#define WIFI_LISTEN_INTERVAL    3   /* beacons entre escuchas en modem-sleep máximo */
 
 extern const uint8_t drv_wifi_portal_html_start[] asm("_binary_drv_wifi_portal_html_start");
 extern const uint8_t drv_wifi_portal_html_end[]   asm("_binary_drv_wifi_portal_html_end");
@@ -52,6 +53,8 @@ static volatile bool s_select_pending = false;
 static volatile bool s_return_check = false;
 static esp_timer_handle_t s_return_timer = NULL;
 static bool s_ever_connected = false;
+static volatile bool s_initialized = false;
+static volatile bool s_low_power = false;
 static httpd_handle_t s_http_server = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static char s_portal_url[32];
@@ -288,6 +291,7 @@ static void wifi_try_candidate(void)
     wifi_config_t sta_config = { 0 };
     strlcpy((char *)sta_config.sta.ssid, net->ssid, sizeof(sta_config.sta.ssid));
     strlcpy((char *)sta_config.sta.password, net->pass, sizeof(sta_config.sta.password));
+    sta_config.sta.listen_interval = WIFI_LISTEN_INTERVAL;
 
     ESP_LOGI(TAG, "Intentando red guardada \"%s\" (%u/%u)", net->ssid, s_cand_idx + 1, s_cand_count);
     s_retry_count = 0;
@@ -747,6 +751,8 @@ esp_err_t drv_wifi_init(void)
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    s_initialized = true;
+    esp_wifi_set_ps(s_low_power ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
 
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
@@ -766,4 +772,13 @@ esp_err_t drv_wifi_init(void)
 drv_wifi_status_t drv_wifi_get_status(void)
 {
     return s_status;
+}
+
+void drv_wifi_set_power_save(bool low_power)
+{
+    s_low_power = low_power;
+    if (s_initialized) {
+        esp_wifi_set_ps(low_power ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
+        ESP_LOGI(TAG, "Ahorro de energia WiFi: %s", low_power ? "maximo" : "minimo");
+    }
 }
