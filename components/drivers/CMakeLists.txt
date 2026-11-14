@@ -8,6 +8,6 @@ idf_component_register(
          "drv_wifi.c"
          "drv_dns.c"
     INCLUDE_DIRS "."
-    REQUIRES esp_partition driver u8g2-master espressif__ds18b20 espressif__onewire_bus esp_wifi esp_netif esp_event esp_http_server nvs_flash lwip
+    REQUIRES esp_partition driver u8g2-master espressif__ds18b20 espressif__onewire_bus esp_wifi esp_netif esp_event esp_http_server nvs_flash lwip esp_timer
     EMBED_TXTFILES "drv_wifi_portal.html" "drv_wifi_success.html"
 )

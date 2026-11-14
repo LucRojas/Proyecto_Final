@@ -53,7 +53,10 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;margin:28px 4px 2px;}
 .row:active{background:var(--sep);}
 .row svg{flex:none;}
 .body{flex:1;display:flex;align-items:center;gap:10px;min-height:48px;min-width:0;}
-.name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.name small{display:block;font-size:13px;color:var(--muted);}
+.body.two{padding:7px 0;}
+.forget{color:var(--blue-soft);font-size:15px;flex:none;}
 .lock{color:var(--muted);}
 .other .name{color:var(--blue-soft);}
 .empty{padding:14px 16px;color:var(--muted);font-size:15px;}
@@ -109,6 +112,12 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;margin:28px 4px 2px;}
     </div>
     <p class="note">El monitor solo se conecta a redes de 2,4 GHz. Si tu red no aparece, tocá Actualizar o cargala a mano.</p>
 
+    <div id="savedBlock" class="hidden">
+        <div class="section" style="margin-top:28px;"><span>REDES GUARDADAS</span></div>
+        <div class="group" id="saved"></div>
+        <p class="note" id="savedNote"></p>
+    </div>
+
     <div class="section" style="margin-top:28px;"><span>OTRAS OPCIONES</span></div>
     <div class="group">
         <button class="row other" type="button" id="manual">
@@ -142,10 +151,25 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;margin:28px 4px 2px;}
     </form>
 </div>
 
+<div class="scrim" id="forgetScrim">
+    <div class="sheet">
+        <div class="grab"></div>
+        <h2 id="forgetTitle"></h2>
+        <p class="sub">El monitor no va a volver a conectarse a esta red hasta que la cargues de nuevo.</p>
+        <div class="actions">
+            <button type="button" class="cancel" id="forgetCancel">Cancelar</button>
+            <button type="button" class="ok" id="forgetOk">Olvidar</button>
+        </div>
+    </div>
+</div>
+
 <script>
 var $ = function (id) { return document.getElementById(id); };
 var NS = 'http://www.w3.org/2000/svg';
 var polls = 0;
+var savedNets = [];
+var lastAps = [], lastScanning = true;
+var forgetSsid = null;
 
 function level(rssi) {
     if (rssi >= -55) return 4;
@@ -188,6 +212,8 @@ function lockIcon() {
 }
 
 function render(aps, scanning) {
+    lastAps = aps;
+    lastScanning = scanning;
     var list = $('list');
     list.innerHTML = '';
     if (!aps.length) {
@@ -207,6 +233,12 @@ function render(aps, scanning) {
         var name = document.createElement('span');
         name.className = 'name';
         name.textContent = ap.ssid;
+        if (savedNets.indexOf(ap.ssid) >= 0) {
+            var tag = document.createElement('small');
+            tag.textContent = 'Guardada';
+            name.appendChild(tag);
+            body.classList.add('two');
+        }
         body.appendChild(name);
         if (ap.secure) body.appendChild(lockIcon());
         row.appendChild(body);
@@ -244,11 +276,68 @@ function load(refresh) {
         });
 }
 
+function renderSaved(max) {
+    var box = $('saved');
+    box.innerHTML = '';
+    $('savedBlock').classList.toggle('hidden', !savedNets.length);
+    savedNets.forEach(function (ssid) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        var body = document.createElement('div');
+        body.className = 'body';
+        var name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = ssid;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'link forget';
+        btn.textContent = 'Olvidar';
+        btn.onclick = function () { openForget(ssid); };
+        body.appendChild(name);
+        body.appendChild(btn);
+        row.appendChild(body);
+        box.appendChild(row);
+    });
+    $('savedNote').textContent = 'Se recuerdan hasta ' + max + ' redes. Al guardar una nueva con la lista llena, se olvida la que se usó hace más tiempo.';
+}
+
+function loadSaved() {
+    fetch('/saved', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            savedNets = d.nets;
+            renderSaved(d.max);
+            render(lastAps, lastScanning);
+        })
+        .catch(function () { setTimeout(loadSaved, 1500); });
+}
+
+function openForget(ssid) {
+    forgetSsid = ssid;
+    $('forgetTitle').textContent = 'Olvidar ' + ssid;
+    $('forgetScrim').classList.add('open');
+}
+
+function closeForget() { $('forgetScrim').classList.remove('open'); }
+
+function doForget() {
+    fetch('/forget', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'ssid=' + encodeURIComponent(forgetSsid)
+    }).then(function () {
+        closeForget();
+        loadSaved();
+    }).catch(closeForget);
+}
+
 function openSheet(ssid, secure) {
     var manual = ssid === null;
     $('sheetTitle').textContent = manual ? 'Otra red' : ssid;
+    var saved = !manual && savedNets.indexOf(ssid) >= 0;
     $('sheetSub').textContent = manual ? 'Ingresá el nombre exacto de la red.' :
-        (secure ? 'Ingresá la contraseña de la red.' : 'Red abierta, sin contraseña.');
+        !secure ? 'Red abierta, sin contraseña.' :
+        saved ? 'Ya está guardada. Ingresá la contraseña de nuevo si cambió.' : 'Ingresá la contraseña de la red.';
     $('ssidField').classList.toggle('hidden', !manual);
     $('ssid').value = manual ? '' : ssid;
     $('passBlock').classList.toggle('hidden', !manual && !secure);
@@ -266,9 +355,13 @@ $('refresh').onclick = function () { load(true); };
 $('manual').onclick = function () { openSheet(null, true); };
 $('cancel').onclick = closeSheet;
 $('scrim').onclick = function (e) { if (e.target === this) closeSheet(); };
+$('forgetCancel').onclick = closeForget;
+$('forgetOk').onclick = doForget;
+$('forgetScrim').onclick = function (e) { if (e.target === this) closeForget(); };
 $('show').onchange = function () { $('password').type = this.checked ? 'text' : 'password'; };
 
 load(false);
+loadSaved();
 </script>
 </body>
 </html>

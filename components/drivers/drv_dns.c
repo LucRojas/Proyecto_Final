@@ -26,7 +26,8 @@ static const char *TAG = "DRV_DNS";
 #define DNS_TASK_PRIO     4
 
 static uint32_t s_ip_addr;
-static TaskHandle_t s_task = NULL;
+static volatile TaskHandle_t s_task = NULL;
+static volatile bool s_running = false;
 
 static int dns_build_response(uint8_t *buf, int len)
 {
@@ -96,6 +97,9 @@ static void dns_task(void *arg)
         .sin_port = htons(DNS_PORT),
         .sin_addr.s_addr = htonl(INADDR_ANY),
     };
+    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
     if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         ESP_LOGE(TAG, "No se pudo abrir el puerto %d", DNS_PORT);
         close(sock);
@@ -107,7 +111,7 @@ static void dns_task(void *arg)
     ESP_LOGI(TAG, "Servidor DNS cautivo activo");
 
     uint8_t buf[DNS_MAX_LEN];
-    while (1) {
+    while (s_running) {
         struct sockaddr_in client;
         socklen_t client_len = sizeof(client);
         int len = recvfrom(sock, buf, sizeof(buf), 0, (struct sockaddr *)&client, &client_len);
@@ -120,6 +124,11 @@ static void dns_task(void *arg)
             sendto(sock, buf, resp_len, 0, (struct sockaddr *)&client, client_len);
         }
     }
+
+    close(sock);
+    ESP_LOGI(TAG, "Servidor DNS cautivo detenido");
+    s_task = NULL;
+    vTaskDelete(NULL);
 }
 
 esp_err_t drv_dns_start(uint32_t ip_addr)
@@ -129,9 +138,19 @@ esp_err_t drv_dns_start(uint32_t ip_addr)
     }
 
     s_ip_addr = ip_addr;
-    if (xTaskCreate(dns_task, "dns_captive", DNS_TASK_STACK, NULL, DNS_TASK_PRIO, &s_task) != pdPASS) {
+    s_running = true;
+    if (xTaskCreate(dns_task, "dns_captive", DNS_TASK_STACK, NULL, DNS_TASK_PRIO, (TaskHandle_t *)&s_task) != pdPASS) {
+        s_running = false;
         s_task = NULL;
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+void drv_dns_stop(void)
+{
+    s_running = false;
+    for (int i = 0; i < 30 && s_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 }
