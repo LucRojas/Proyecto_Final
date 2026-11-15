@@ -10,6 +10,8 @@
 
 #define TASK_CONNECT_PERIOD_MS 1000
 
+#define CONNECT_RSSI_HIST_DB   3
+
 static const char *TAG = "TASK_CONNECT";
 
 typedef enum {
@@ -20,14 +22,39 @@ typedef enum {
 } connect_state_t;
 
 static connect_state_t state;
+static uint8_t senal;
 
-static void connect_publicar(bool conectado, bool aprovisionando)
+static const int8_t connect_rssi_umbral[] = { -72, -60 }; /* dBm para subir a nivel 2 y 3 */
+
+static void connect_publicar(void)
 {
     connect_event_t evt = {
-        .conectado = conectado,
-        .aprovisionando = aprovisionando,
+        .conectado = state == CONNECT_STATE_CONECTADO,
+        .aprovisionando = state == CONNECT_STATE_APROVISIONANDO,
+        .senal = senal,
     };
     xQueueOverwrite(connect_event_queue, &evt);
+}
+
+static uint8_t connect_leer_senal(void)
+{
+    int8_t rssi;
+
+    if (state != CONNECT_STATE_CONECTADO || drv_wifi_get_rssi(&rssi) != ESP_OK) {
+        return 0;
+    }
+
+    uint8_t nivel = 1;
+    for (uint8_t i = 0; i < sizeof(connect_rssi_umbral); i++) {
+        int8_t umbral = connect_rssi_umbral[i];
+        if (senal >= i + 2) {
+            umbral -= CONNECT_RSSI_HIST_DB; /* para bajar de nivel hay que caer 3 dB por debajo */
+        }
+        if (rssi >= umbral) {
+            nivel = i + 2;
+        }
+    }
+    return nivel;
 }
 
 static void connect_init(void)
@@ -63,27 +90,30 @@ static void connect_run(void)
     }
 
     connect_state_t nuevo_estado = connect_state_from_drv(drv_wifi_get_status());
-    if (nuevo_estado == state) {
-        return;
-    }
-
+    bool cambio_estado = nuevo_estado != state;
     state = nuevo_estado;
 
-    switch (state) {
-        case CONNECT_STATE_CONECTADO:
-            ESP_LOGI(TAG, "WiFi conectado");
-            connect_publicar(true, false);
-            break;
-        case CONNECT_STATE_APROVISIONANDO:
-            ESP_LOGI(TAG, "Modo aprovisionamiento activo (portal cautivo)");
-            connect_publicar(false, true);
-            break;
-        case CONNECT_STATE_DESCONECTADO:
-            ESP_LOGI(TAG, "WiFi desconectado");
-            connect_publicar(false, false);
-            break;
-        default:
-            break;
+    uint8_t nueva_senal = connect_leer_senal();
+    bool cambio_senal = nueva_senal != senal;
+    senal = nueva_senal;
+
+    if (cambio_estado) {
+        switch (state) {
+            case CONNECT_STATE_CONECTADO:
+                ESP_LOGI(TAG, "WiFi conectado");
+                break;
+            case CONNECT_STATE_APROVISIONANDO:
+                ESP_LOGI(TAG, "Modo aprovisionamiento activo (portal cautivo)");
+                break;
+            case CONNECT_STATE_DESCONECTADO:
+                ESP_LOGI(TAG, "WiFi desconectado");
+                break;
+            default:
+                break;
+        }
+    }
+    if (cambio_estado || cambio_senal) {
+        connect_publicar();
     }
 }
 

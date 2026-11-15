@@ -774,6 +774,20 @@ drv_wifi_status_t drv_wifi_get_status(void)
     return s_status;
 }
 
+esp_err_t drv_wifi_get_rssi(int8_t *rssi)
+{
+    wifi_ap_record_t ap;
+
+    if (s_status != DRV_WIFI_STATUS_CONECTADO) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = esp_wifi_sta_get_ap_info(&ap);
+    if (err == ESP_OK) {
+        *rssi = ap.rssi;
+    }
+    return err;
+}
+
 void drv_wifi_set_power_save(bool low_power)
 {
     s_low_power = low_power;

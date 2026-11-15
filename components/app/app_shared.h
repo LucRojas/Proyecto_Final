@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
     bool conectado;
     bool aprovisionando;
+    uint8_t senal; /* nivel de señal 0..3 (0 sin conexión) */
 } connect_event_t;
 
 /**

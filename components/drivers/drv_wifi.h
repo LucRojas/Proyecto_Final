@@ -61,6 +61,14 @@ esp_err_t drv_wifi_init(void);
 drv_wifi_status_t drv_wifi_get_status(void);
 
 /**
+ * @brief Lee la intensidad de señal (RSSI) del AP al que está asociada la estación.
+ *
+ * @param[out] rssi RSSI en dBm.
+ * @return ESP_OK si hay conexión y la lectura fue correcta.
+ */
+esp_err_t drv_wifi_get_rssi(int8_t *rssi);
+
+/**
  * @brief Selecciona el ahorro de energía de la estación.
  *
  * Normal: modem-sleep mínimo (despierta en cada DTIM). Bajo consumo: modem-sleep
