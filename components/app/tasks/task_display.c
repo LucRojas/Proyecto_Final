@@ -12,7 +12,7 @@
 #include <string.h>
 
 #define TASK_DISPLAY_RX_TIMEOUT_MS     200
-#define TASK_DISPLAY_SPLASH_STEP_MS    400
+#define TASK_DISPLAY_SPLASH_STEP_MS    80
 #define TASK_DISPLAY_SPLASH_MIN_MS     3000 /* duración mínima de la pantalla de inicio */
 
 #define DISPLAY_W           128
@@ -29,6 +29,11 @@
 #define DISPLAY_BAT_Y       1
 #define DISPLAY_BAT_W       16
 #define DISPLAY_BAT_H       8
+
+#define DISPLAY_SPINNER_Y   42
+#define DISPLAY_SPINNER_R   8
+#define DISPLAY_SPINNER_LEN 78  /* ~110° (256 = 360°) */
+#define DISPLAY_SPINNER_INC 14
 
 #define DISPLAY_FONT_SMALL  u8g2_font_5x7_tf
 #define DISPLAY_FONT_VALUE  u8g2_font_helvB14_tn
@@ -58,16 +63,20 @@ static void display_text_centered(const char *s, int16_t cx, int16_t y)
     u8g2_DrawUTF8(u8g2, cx - u8g2_GetUTF8Width(u8g2, s) / 2, y, s);
 }
 
-static void display_draw_splash(uint8_t dots)
+static void display_draw_splash(uint8_t angle)
 {
-    static const char *const seq[] = {".", "..", "..."};
+    const int16_t cx = DISPLAY_W / 2;
+    uint8_t end = angle + DISPLAY_SPINNER_LEN;
 
     u8g2_ClearBuffer(u8g2);
+    u8g2_SetFont(u8g2, DISPLAY_FONT_SMALL);
+    display_text_centered("MEDIDOR", cx, 10);
+    display_text_centered("INICIANDO", cx, 62);
     u8g2_SetFont(u8g2, DISPLAY_FONT_TITLE);
-    display_text_centered("Medidor", DISPLAY_W / 2, 22);
-    display_text_centered("Calidad de agua", DISPLAY_W / 2, 36);
-    int16_t x = (DISPLAY_W - u8g2_GetStrWidth(u8g2, "...")) / 2;
-    u8g2_DrawStr(u8g2, x, 52, seq[dots]);
+    display_text_centered("Calidad de agua", cx, 26);
+
+    u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R, angle, end);
+    u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R - 1, angle, end);
     drv_ssd1306_update();
 }
 
@@ -214,14 +223,14 @@ static void display_draw_error(void)
     drv_ssd1306_update();
 }
 
-static bool display_poll(void)
+static bool display_poll(TickType_t timeout)
 {
     bool changed = false;
     sensor_data_t s;
     power_event_t p;
     connect_event_t c;
 
-    if (xQueueReceive(sensor_data_queue, &s, pdMS_TO_TICKS(TASK_DISPLAY_RX_TIMEOUT_MS)) == pdTRUE) {
+    if (xQueueReceive(sensor_data_queue, &s, timeout) == pdTRUE) {
         sensor = s;
         have_sensor = true;
         changed = true;
@@ -247,7 +256,9 @@ static void display_run(void)
         return;
     }
 
-    bool changed = display_poll();
+    TickType_t timeout = pdMS_TO_TICKS(state == DISPLAY_STATE_SIN_DATOS ? TASK_DISPLAY_SPLASH_STEP_MS
+                                                                        : TASK_DISPLAY_RX_TIMEOUT_MS);
+    bool changed = display_poll(timeout);
     EventBits_t bits = xEventGroupGetBits(system_state_event_group) & SYSTEM_STATE_BIT_ALL;
     changed |= bits != last_bits;
     last_bits = bits;
@@ -263,13 +274,13 @@ static void display_run(void)
     }
 
     if (state == DISPLAY_STATE_SIN_DATOS) {
-        static uint8_t dots;
+        static uint8_t angle;
         static TickType_t last_step;
         TickType_t now = xTaskGetTickCount();
         if (now - last_step >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_STEP_MS)) {
             last_step = now;
-            dots = (dots + 1) % 3;
-            display_draw_splash(dots);
+            angle -= DISPLAY_SPINNER_INC;
+            display_draw_splash(angle);
         }
         return;
     }
