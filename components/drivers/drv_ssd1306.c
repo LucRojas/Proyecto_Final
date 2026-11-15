@@ -30,9 +30,10 @@ u8g2_t* drv_ssd1306_init(void)
     );
 
     u8g2_InitDisplay(&u8g2);
-    u8g2_SetPowerSave(&u8g2, 0); // Display ON
+    // Se limpia la GDDRAM antes de encender el panel para no mostrar la imagen previa al apagado
     u8g2_ClearBuffer(&u8g2);
     u8g2_SendBuffer(&u8g2);
+    u8g2_SetPowerSave(&u8g2, 0); // Display ON
 
     ESP_LOGI(TAG, "SSD1306 inicializado correctamente.");
     return &u8g2;
