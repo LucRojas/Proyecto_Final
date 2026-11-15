@@ -10,8 +10,10 @@
 #include "drv_wifi.h"
 #include "esp_log.h"
 
-#define TASK_SYSTEM_BATTERY_LOW_PCT  10 /* entra en BAT_BAJA por debajo de este % */
-#define TASK_SYSTEM_BATTERY_HIGH_PCT 14 /* vuelve a ACTIVO por encima de este % */
+/* Escala lineal (1 % = 10 mV): histéresis de 50 mV, mayor que la variación de la
+ * tensión medida por la carga del WiFi y la recuperación de la celda. */
+#define TASK_SYSTEM_BATTERY_LOW_PCT  20 /* entra en BAT_BAJA por debajo de este % (3,20 V) */
+#define TASK_SYSTEM_BATTERY_HIGH_PCT 25 /* vuelve a ACTIVO por encima de este % (3,25 V) */
 
 static const char *TAG = "TASK_SYSTEM";
 

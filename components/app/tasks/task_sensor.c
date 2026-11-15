@@ -6,9 +6,8 @@
  * -> conversión a unidad física con compensación por temperatura.
  * Los parámetros de calibración se guardan en NVS (namespace "sensor_cal").
  *
- * Con alimentación externa mide cada 2 s y a batería cada 10 s. El EMA se define por
- * su constante de tiempo: alpha = 1 - exp(-T/tau) se recalcula con el período T de
- * cada modo, de modo que el filtrado en segundos es el mismo en ambos.
+ * Mide cada 2 s con cualquier fuente: el consumo lo dominan los periféricos, no la
+ * cadencia de medición.
  */
 
 #include "task_sensor.h"
@@ -22,8 +21,7 @@
 
 #include <math.h>
 
-#define TASK_SENSOR_PERIOD_MS     2000
-#define TASK_SENSOR_PERIOD_BAT_MS 10000
+#define TASK_SENSOR_PERIOD_MS 2000
 
 #define SENSOR_CHANNEL_TDS      0
 #define SENSOR_CHANNEL_PH       1
@@ -35,8 +33,7 @@
 #define SENSOR_NSAMP 10
 #define SENSOR_TRIM  2
 
-/* alpha = T / (tau + T), con T = 2 s */
-/* Constantes de tiempo del EMA (con T = 2 s equivalen a alpha = 0,17 / 0,17 / 0,25) */
+/* alpha = 1 - exp(-T/tau), con T = TASK_SENSOR_PERIOD_MS */
 #define SENSOR_EMA_TAU_PH_S   10.7f
 #define SENSOR_EMA_TAU_TDS_S  10.7f
 #define SENSOR_EMA_TAU_TURB_S 7.0f
@@ -123,9 +120,6 @@ static sensor_state_t state;
 static sensor_data_t working;
 static drv_ds18b20_handle_t ds18b20_handle;
 static TickType_t last_wake;
-static bool low_power;
-
-static void sensor_set_mode(bool bat);
 static sensor_cal_t cal;
 static float temp_comp_c;
 
@@ -435,6 +429,11 @@ static void sensor_acquire_channel(sensor_channel_t *ch)
     ch->v_raw = sensor_filter_trimmed_mean(samples, SENSOR_NSAMP, SENSOR_TRIM);
 }
 
+static float sensor_ema_alpha(float tau_s)
+{
+    return 1.0f - expf(-(TASK_SENSOR_PERIOD_MS / 1000.0f) / tau_s);
+}
+
 static void sensor_init(void)
 {
     state = SENSOR_STATE_IDLE;
@@ -452,56 +451,15 @@ static void sensor_init(void)
     cal_load();
     ESP_LOGW(TAG, "pH y TDS en el mismo recipiente interfieren (lazo de masa sin aislacion)");
 
-    sensor_set_mode(xEventGroupGetBits(system_state_event_group) & SYSTEM_ALIM_BIT_BATERIA);
-}
-
-static float sensor_ema_alpha(uint32_t period_ms, float tau_s)
-{
-    return 1.0f - expf(-((float)period_ms / 1000.0f) / tau_s);
-}
-
-static TickType_t sensor_period(void)
-{
-    return pdMS_TO_TICKS(low_power ? TASK_SENSOR_PERIOD_BAT_MS : TASK_SENSOR_PERIOD_MS);
-}
-
-/**
- * @brief Ajusta el filtro de cada canal al período del modo y fuerza una medición inmediata.
- */
-static void sensor_set_mode(bool bat)
-{
-    uint32_t period_ms = bat ? TASK_SENSOR_PERIOD_BAT_MS : TASK_SENSOR_PERIOD_MS;
-    ch_ph.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_PH_S);
-    ch_tds.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_TDS_S);
-    ch_turb.ema.alpha = sensor_ema_alpha(period_ms, SENSOR_EMA_TAU_TURB_S);
-    low_power = bat;
-    last_wake = xTaskGetTickCount() - sensor_period();
-}
-
-/**
- * @brief Espera el período de medición. Un cambio de fuente interrumpe la espera
- *        y la medición se hace en ese momento con el período del modo nuevo.
- */
-static void sensor_wait_period(void)
-{
-    EventBits_t other = low_power ? SYSTEM_ALIM_BIT_EXTERNA : SYSTEM_ALIM_BIT_BATERIA;
-    TickType_t elapsed = xTaskGetTickCount() - last_wake;
-
-    if (elapsed < sensor_period()) {
-        EventBits_t bits = xEventGroupWaitBits(system_state_event_group, other, pdFALSE, pdFALSE,
-                                               sensor_period() - elapsed);
-        if (bits & other) {
-            sensor_set_mode(!low_power);
-        }
-    } else if (xEventGroupGetBits(system_state_event_group) & other) {
-        sensor_set_mode(!low_power);
-    }
+    ch_ph.ema.alpha = sensor_ema_alpha(SENSOR_EMA_TAU_PH_S);
+    ch_tds.ema.alpha = sensor_ema_alpha(SENSOR_EMA_TAU_TDS_S);
+    ch_turb.ema.alpha = sensor_ema_alpha(SENSOR_EMA_TAU_TURB_S);
     last_wake = xTaskGetTickCount();
 }
 
 static void sensor_state_idle(void)
 {
-    sensor_wait_period();
+    vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TASK_SENSOR_PERIOD_MS));
 
     EventBits_t bits = xEventGroupGetBits(system_state_event_group);
     if (bits & SYSTEM_STATE_BIT_ERROR) {
