@@ -1,3 +1,4 @@
 /build
 .clangd
 managed_components/**/CHECKSUMS.json
+/components/app/mqtt_secretos.h

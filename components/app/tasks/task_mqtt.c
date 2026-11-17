@@ -14,23 +14,28 @@
  * Se omite mientras la hora no esté sincronizada.
  *
  * Contrato de tópicos (device id = "agua01"):
- *   wq/agua01/status            -> "online"/"offline" (LWT, QoS1, retenido)
- *   wq/agua01/telemetry/sensors -> {ts, temp_c, ph, tds_ppm, ntu, valid_temp, valid_ph, valid_tds, valid_ntu, valid}
- *   wq/agua01/telemetry/power   -> {ts, v, pct, charging, present, valid}
- *   wq/agua01/cmd/calib         <- {"sensor":"ph","point":4|7|10[,"ph":<pH real del buffer>]}
- *                                  | {"sensor":"tds","ec":1413} | {"sensor":"turb","point":"clear"}
- *                                  | {"sensor":"bat"[,"v":<tensión real en BAT+>]}
- *                                  | {"sensor":"ph|tds|turb|bat","action":"reset"}
- *   wq/agua01/cmd/calib/ack     -> {sensor, action, point, ref, value, ok[, error]}
+ *   ca/agua01/estado                    -> "online"/"offline" (LWT, QoS1, retenido)
+ *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, valid_temp, valid_ph, valid_tds, valid_ntu, valid}
+ *   ca/agua01/telemetria/alimentacion   -> {ts, v, pct, charging, present, valid}
+ *   ca/agua01/cmd/calibracion           <- {"sensor":"ph","point":4|7|10[,"ph":<pH real del buffer>]}
+ *                                          | {"sensor":"tds","ec":1413} | {"sensor":"turb","point":"clear"}
+ *                                          | {"sensor":"bat"[,"v":<tensión real en BAT+>]}
+ *                                          | {"sensor":"ph|tds|turb|bat","action":"reset"}
+ *   ca/agua01/cmd/calibracion/respuesta -> {sensor, action, point, ref, value, ok[, error]}
  *
- * Configuración del broker: por defecto MQTT_BROKER_URI_DEFAULT. Puede
- * sobreescribirse persistiendo en NVS (namespace "mqtt_cfg") las claves
- * "uri", "user" y "pass".
+ * Configuración del broker: por defecto MQTT_BROKER_URI_DEFAULT y las credenciales
+ * de mqtt_secretos.h (no versionado). Puede sobreescribirse persistiendo en NVS
+ * (namespace "mqtt_cfg") las claves "uri", "user" y "pass".
  */
 
 #include "task_mqtt.h"
 #include "app_shared.h"
 #include "drv_wifi.h"
+
+#if !__has_include("mqtt_secretos.h")
+#error "Falta components/app/mqtt_secretos.h: copiar mqtt_secretos.h.ejemplo y completar las credenciales del broker"
+#endif
+#include "mqtt_secretos.h"
 
 #include "mqtt_client.h"
 #include "cJSON.h"
@@ -45,14 +50,14 @@
 
 #define DEVICE_ID "agua01"
 
-/* Broker por defecto (broker de desarrollo en la PC). Sobreescribible por NVS. */
-#define MQTT_BROKER_URI_DEFAULT "mqtt://192.168.0.14:1883"
+/* Broker por defecto: servidor RPi, resuelto por mDNS. Sobreescribible por NVS. */
+#define MQTT_BROKER_URI_DEFAULT "mqtt://wq-server.local:1883"
 
-#define TOPIC_STATUS  "wq/" DEVICE_ID "/status"
-#define TOPIC_SENSORS "wq/" DEVICE_ID "/telemetry/sensors"
-#define TOPIC_POWER   "wq/" DEVICE_ID "/telemetry/power"
-#define TOPIC_CALIB     "wq/" DEVICE_ID "/cmd/calib"
-#define TOPIC_CALIB_ACK "wq/" DEVICE_ID "/cmd/calib/ack"
+#define TOPIC_STATUS    "ca/" DEVICE_ID "/estado"
+#define TOPIC_SENSORS   "ca/" DEVICE_ID "/telemetria/sensores"
+#define TOPIC_POWER     "ca/" DEVICE_ID "/telemetria/alimentacion"
+#define TOPIC_CALIB     "ca/" DEVICE_ID "/cmd/calibracion"
+#define TOPIC_CALIB_ACK "ca/" DEVICE_ID "/cmd/calibracion/respuesta"
 
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_ONLINE  "online"
@@ -82,8 +87,8 @@ static void mqtt_load_cfg(char *uri, size_t uri_len,
                           char *pass, size_t pass_len)
 {
     strlcpy(uri, MQTT_BROKER_URI_DEFAULT, uri_len);
-    user[0] = '\0';
-    pass[0] = '\0';
+    strlcpy(user, MQTT_USER_DEFAULT, user_len);
+    strlcpy(pass, MQTT_PASS_DEFAULT, pass_len);
 
     nvs_handle_t h;
     if (nvs_open("mqtt_cfg", NVS_READONLY, &h) != ESP_OK) {
@@ -225,6 +230,27 @@ static void mqtt_handle_data(const esp_mqtt_event_handle_t event)
     }
 }
 
+static void mqtt_log_error(const esp_mqtt_error_codes_t *err)
+{
+    if (err->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+        const char *motivo = "?";
+        switch (err->connect_return_code) {
+            case MQTT_CONNECTION_REFUSE_PROTOCOL:           motivo = "protocolo no soportado"; break;
+            case MQTT_CONNECTION_REFUSE_ID_REJECTED:        motivo = "client id rechazado"; break;
+            case MQTT_CONNECTION_REFUSE_SERVER_UNAVAILABLE: motivo = "servidor no disponible"; break;
+            case MQTT_CONNECTION_REFUSE_BAD_USERNAME:       motivo = "usuario o contrasena incorrectos"; break;
+            case MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED:     motivo = "no autorizado"; break;
+            default: break;
+        }
+        ESP_LOGW(TAG, "Broker rechazo la conexion: %s", motivo);
+    } else if (err->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+        ESP_LOGW(TAG, "Error de transporte MQTT (esp-tls 0x%x, errno %d)",
+                 err->esp_tls_last_esp_err, err->esp_transport_sock_errno);
+    } else {
+        ESP_LOGW(TAG, "Error de MQTT (tipo %d)", err->error_type);
+    }
+}
+
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
                                int32_t event_id, void *event_data)
 {
@@ -246,7 +272,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
             ESP_LOGW(TAG, "Desconectado del broker MQTT");
             break;
         case MQTT_EVENT_ERROR:
-            ESP_LOGW(TAG, "Error de MQTT");
+            mqtt_log_error(((esp_mqtt_event_handle_t)event_data)->error_handle);
             break;
         default:
             break;
