@@ -3,7 +3,10 @@ idf_component_register(
     SRCS
 
         "app.c"
-        "sensor_filter.c"
+        "sensor/sensor_filter.c"
+        "sensor/sensor_conv.c"
+        "sensor/sensor_cal.c"
+        "cal/cal_nvs.c"
 
         "tasks/task_system.c"
         "tasks/task_sensor.c"
@@ -17,8 +20,10 @@ idf_component_register(
     INCLUDE_DIRS
 
         "."
+        "cal"
         "mensajes"
         "mqtt"
+        "sensor"
         "tasks"
 
     REQUIRES
