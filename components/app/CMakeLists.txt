@@ -12,9 +12,13 @@ idf_component_register(
         "tasks/task_connect.c"
         "tasks/task_mqtt.c"
 
+        "mqtt/mqtt_json.c"
+
     INCLUDE_DIRS
 
         "."
+        "mensajes"
+        "mqtt"
         "tasks"
 
     REQUIRES

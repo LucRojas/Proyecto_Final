@@ -4,7 +4,8 @@
  */
 
 #include "task_connect.h"
-#include "app_shared.h"
+#include "app_ipc.h"
+#include "msg_connect.h"
 #include "srv_wifi.h"
 #include "srv_hora.h"
 #include "esp_log.h"

@@ -5,7 +5,8 @@
  */
 
 #include "task_system.h"
-#include "app_shared.h"
+#include "app_ipc.h"
+#include "msg_power.h"
 #include "drv_power.h"
 #include "srv_wifi.h"
 #include "esp_log.h"

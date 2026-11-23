@@ -20,7 +20,9 @@
  */
 
 #include "task_sensor.h"
-#include "app_shared.h"
+#include "app_ipc.h"
+#include "msg_sensor.h"
+#include "msg_calib.h"
 #include "hardware.h"
 #include "sensor_filter.h"
 #include "drv_ads1115.h"

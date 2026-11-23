@@ -4,7 +4,10 @@
  */
 
 #include "task_display.h"
-#include "app_shared.h"
+#include "app_ipc.h"
+#include "msg_sensor.h"
+#include "msg_power.h"
+#include "msg_connect.h"
 #include "drv_oled.h"
 #include "u8g2.h"
 #include "esp_log.h"

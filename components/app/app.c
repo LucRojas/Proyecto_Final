@@ -4,7 +4,11 @@
  */
 
 #include "app.h"
-#include "app_shared.h"
+#include "app_ipc.h"
+#include "msg_sensor.h"
+#include "msg_power.h"
+#include "msg_connect.h"
+#include "msg_calib.h"
 #include "freertos/task.h"
 #include "drv_i2c.h"
 #include "drv_ads1115.h"
