@@ -27,6 +27,7 @@
 
 #include "task_power.h"
 #include "app_shared.h"
+#include "hardware.h"
 #include "sensor_filter.h"
 #include "drv_ads1115.h"
 #include "drv_power.h"
@@ -40,10 +41,8 @@
 /*******************************************
  *      PARÁMETROS DE MEDICIÓN
  ******************************************/
-#define BAT_ADC_CHANNEL      3                 /* AIN3 del ADS1115 */
 #define BAT_ADC_PGA          ADS1115_PGA_4_096V
 #define BAT_ADC_VREF         4.096f
-#define BAT_DIVIDER_RATIO    2.0f              /* Divisor resistivo R12-R13 (=AJUSTE_BAT) */
 #define BAT_CAL_DEFAULT      1.0f              /* Factor de calibración sin calibrar */
 #define BAT_CAL_MIN          0.95f             /* Divisor con resistencias de 1 % */
 #define BAT_CAL_MAX          1.05f
@@ -147,7 +146,7 @@ static esp_err_t power_read_vain(float *v_ain)
     esp_err_t ret = ESP_OK;
     for (int i = 0; i < BAT_NSAMP && ret == ESP_OK; i++) {
         int16_t raw = 0;
-        ret = drv_ads1115_read_channel(BAT_ADC_CHANNEL, BAT_ADC_PGA, BAT_ADC_VREF,
+        ret = drv_ads1115_read_channel(HW_ADC_CANAL_BATERIA, BAT_ADC_PGA, BAT_ADC_VREF,
                                        &raw, &samples[i]);
     }
 
@@ -254,7 +253,7 @@ static calib_err_t power_cal_measure(float *v_bat)
         if (i == 0 || v_ain > max) max = v_ain;
         sum += v_ain;
     }
-    *v_bat = (sum / BAT_CAL_RAFAGAS) * BAT_DIVIDER_RATIO;
+    *v_bat = (sum / BAT_CAL_RAFAGAS) * HW_DIVISOR_BATERIA;
     if (max - min > BAT_CAL_ESTAB_BANDA_V) {
         ESP_LOGW(TAG, "Calibracion bateria inestable: %.4f V en AIN3 (bateria conectada o fuente con ripple?)",
                  max - min);
@@ -361,7 +360,7 @@ static void power_measure(bool plug)
     evt.t_us = esp_timer_get_time();
     evt.valid = ok;
     if (ok) {
-        evt.battery_voltage = v_ain * BAT_DIVIDER_RATIO * cal_bat.factor_k;
+        evt.battery_voltage = v_ain * HW_DIVISOR_BATERIA * cal_bat.factor_k;
     }
     evt.present = ok && (evt.battery_voltage >= BAT_V_MIN_VALID) &&
                   (evt.battery_voltage <= BAT_V_MAX_VALID);

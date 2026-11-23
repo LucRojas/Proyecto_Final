@@ -7,6 +7,8 @@
  */
 
 #include "drv_power.h"
+#include "hardware.h"
+#include "driver/gpio.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
@@ -23,10 +25,10 @@ static void power_vcc_isr(void *arg)
 {
     (void)arg;
     /* Nivel: se deshabilita para que no se vuelva a disparar mientras el nivel persiste. */
-    gpio_intr_disable(DRV_POWER_GPIO_VCC_DET);
+    gpio_intr_disable(HW_GPIO_VCC_DET);
     /* Falla segura: ante cualquier cambio de fuente el cargador se apaga de inmediato (a batería
      * CHRG_EN en alto levanta el gate de Q2); la tarea lo rehabilita tras el antirrebote. */
-    gpio_set_level(DRV_POWER_GPIO_CHRG_EN, 0);
+    gpio_set_level(HW_GPIO_CHRG_EN, 0);
     if (s_vcc_cb != NULL) {
         s_vcc_cb();
     }
@@ -35,7 +37,7 @@ static void power_vcc_isr(void *arg)
 esp_err_t drv_power_init(void)
 {
     gpio_config_t vcc_cfg = {
-        .pin_bit_mask = (1ULL << DRV_POWER_GPIO_VCC_DET),
+        .pin_bit_mask = (1ULL << HW_GPIO_VCC_DET),
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -47,10 +49,10 @@ esp_err_t drv_power_init(void)
     }
 
     bool present = drv_power_vcc_present();
-    gpio_set_level(DRV_POWER_GPIO_CHRG_EN, present);
+    gpio_set_level(HW_GPIO_CHRG_EN, present);
 
     gpio_config_t chrg_cfg = {
-        .pin_bit_mask = (1ULL << DRV_POWER_GPIO_CHRG_EN),
+        .pin_bit_mask = (1ULL << HW_GPIO_CHRG_EN),
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -61,19 +63,19 @@ esp_err_t drv_power_init(void)
         return ret;
     }
 
-    ESP_LOGI(TAG, "VCC_DET=GPIO%d (%s), CHRG_EN=GPIO%d", DRV_POWER_GPIO_VCC_DET,
-             present ? "externa" : "bateria", DRV_POWER_GPIO_CHRG_EN);
+    ESP_LOGI(TAG, "VCC_DET=GPIO%d (%s), CHRG_EN=GPIO%d", HW_GPIO_VCC_DET,
+             present ? "externa" : "bateria", HW_GPIO_CHRG_EN);
     return ESP_OK;
 }
 
 bool drv_power_vcc_present(void)
 {
-    return gpio_get_level(DRV_POWER_GPIO_VCC_DET) != 0;
+    return gpio_get_level(HW_GPIO_VCC_DET) != 0;
 }
 
 void drv_power_charger_enable(bool enable)
 {
-    gpio_set_level(DRV_POWER_GPIO_CHRG_EN, enable ? 1 : 0);
+    gpio_set_level(HW_GPIO_CHRG_EN, enable ? 1 : 0);
 }
 
 esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb)
@@ -84,7 +86,7 @@ esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb)
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         return ret;
     }
-    ret = gpio_isr_handler_add(DRV_POWER_GPIO_VCC_DET, power_vcc_isr, NULL);
+    ret = gpio_isr_handler_add(HW_GPIO_VCC_DET, power_vcc_isr, NULL);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -98,14 +100,14 @@ esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb)
 
 void drv_power_vcc_irq_arm(bool present)
 {
-    gpio_wakeup_enable(DRV_POWER_GPIO_VCC_DET, present ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
-    gpio_intr_enable(DRV_POWER_GPIO_VCC_DET);
+    gpio_wakeup_enable(HW_GPIO_VCC_DET, present ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+    gpio_intr_enable(HW_GPIO_VCC_DET);
 }
 
 void drv_power_vcc_irq_disarm(void)
 {
-    gpio_intr_disable(DRV_POWER_GPIO_VCC_DET);
-    gpio_wakeup_disable(DRV_POWER_GPIO_VCC_DET);
+    gpio_intr_disable(HW_GPIO_VCC_DET);
+    gpio_wakeup_disable(HW_GPIO_VCC_DET);
 }
 
 esp_err_t drv_power_set_low_power(bool enable)

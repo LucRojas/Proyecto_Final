@@ -24,15 +24,6 @@
 #define ADS1115_REG_HI_THRESH    0x03
 
 /*******************************************
- *      DIRECCIONES I2C
- ******************************************/
-#define ADS1115_I2C_ADDRESS   0x48  // Dirección por defecto (ADDR = GND)
-                                    // Si ADDR = GND → 0x48
-                                    // Si ADDR = VDD → 0x49
-                                    // Si ADDR = SDA → 0x4A
-                                    // Si ADDR = SCL → 0x4B
-
-/*******************************************
  *      CONFIGURACIÓN DE BITS
  ******************************************/
 // OS: Operational status / start conversion (bit 15)

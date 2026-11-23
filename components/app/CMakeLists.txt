@@ -19,6 +19,7 @@ idf_component_register(
 
     REQUIRES
 
+        hardware
         drivers
         driver
         mqtt

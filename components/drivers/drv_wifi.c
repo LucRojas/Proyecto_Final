@@ -28,8 +28,8 @@ static const char *TAG = "DRV_WIFI";
 #define WIFI_MAX_RETRY_PER_NET 3
 #define WIFI_MAX_SAVED   5
 #define WIFI_AP_RETURN_PERIOD_US (60LL * 1000 * 1000)
-#define WIFI_AP_SSID     "ESP32-Setup"
-#define WIFI_AP_PASS     "esp32setup"
+#define WIFI_AP_SSID     CONFIG_AP_SSID
+#define WIFI_AP_PASS     CONFIG_AP_CLAVE
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_SSID_MAX_LEN 32
 #define WIFI_PASS_MAX_LEN 64

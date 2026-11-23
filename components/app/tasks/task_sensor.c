@@ -21,6 +21,7 @@
 
 #include "task_sensor.h"
 #include "app_shared.h"
+#include "hardware.h"
 #include "sensor_filter.h"
 #include "drv_ads1115.h"
 #include "drv_ds18b20.h"
@@ -33,10 +34,6 @@
 
 #define TASK_SENSOR_PERIOD_MS 2000
 
-#define SENSOR_CHANNEL_TDS      0
-#define SENSOR_CHANNEL_PH       1
-#define SENSOR_CHANNEL_TURBIDEZ 2
-
 #define SENSOR_ADC_PGA  ADS1115_PGA_4_096V
 #define SENSOR_ADC_VREF 4.096f
 
@@ -48,7 +45,6 @@
 #define SENSOR_EMA_TAU_TDS_S  10.7f
 #define SENSOR_EMA_TAU_TURB_S 7.0f
 
-#define SENSOR_DS18B20_GPIO       GPIO_NUM_4
 #define SENSOR_DS18B20_RESOLUTION 12
 #define SENSOR_TEMP_REF_C         25.0f
 #define KELVIN_OFFSET             273.15f
@@ -104,8 +100,7 @@
 #define TDS_CAL_V_MIN     0.2f    /* por debajo: sonda fuera del agua */
 #define TDS_CAL_ESTAB_BANDA_V 0.005f
 
-/* Turbidez (DFRobot SEN0189 a 5 V, divisor 1/2 hacia el ADC) */
-#define TURB_DIVIDER_RATIO    2.0f
+/* Turbidez (DFRobot SEN0189 a 5 V) */
 #define TURB_V_CLEAR_NOMINAL  4.2f
 #define TURB_V_CLEAR_MIN      3.9f
 #define TURB_V_CLEAR_MAX      4.5f
@@ -234,9 +229,9 @@ static cal_ph_t cal_ph;
 static cal_tds_t cal_tds;
 static cal_turb_t cal_turb;
 
-static sensor_channel_t ch_ph   = { .channel = SENSOR_CHANNEL_PH };
-static sensor_channel_t ch_tds  = { .channel = SENSOR_CHANNEL_TDS };
-static sensor_channel_t ch_turb = { .channel = SENSOR_CHANNEL_TURBIDEZ };
+static sensor_channel_t ch_ph   = { .channel = HW_ADC_CANAL_PH };
+static sensor_channel_t ch_tds  = { .channel = HW_ADC_CANAL_TDS };
+static sensor_channel_t ch_turb = { .channel = HW_ADC_CANAL_TURBIDEZ };
 
 static cal_espera_t espera;
 static cal_sesion_t sesion;
@@ -452,7 +447,7 @@ static float sensor_temp_corrected(float t_raw)
 
 static float sensor_turb_v_sensor(float v_ain)
 {
-    return v_ain * TURB_DIVIDER_RATIO;
+    return v_ain * HW_DIVISOR_TURBIDEZ;
 }
 
 static float sensor_tds_poly(float v)
@@ -995,7 +990,7 @@ static void sensor_init(void)
     state = SENSOR_STATE_IDLE;
 
     drv_ds18b20_config_t config = {
-        .gpio_pin = SENSOR_DS18B20_GPIO,
+        .gpio_pin = HW_GPIO_DS18B20,
         .resolution = SENSOR_DS18B20_RESOLUTION,
     };
     esp_err_t ret = drv_ds18b20_init(&config, &ds18b20_handle);

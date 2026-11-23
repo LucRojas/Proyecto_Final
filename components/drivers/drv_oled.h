@@ -1,16 +1,17 @@
 /**
- * @file drv_ssd1306.h
- * @brief Driver de bajo nivel para el display SSD1306 utilizando U8G2 con I2C.
+ * @file drv_oled.h
+ * @brief Driver del display OLED 128x64 (controlador SH1106) sobre U8G2 e I2C.
  *
- * Este módulo inicializa y gestiona el display OLED SSD1306
- * a través de la librería U8G2 y el bus I2C configurado en el ESP32.
+ * El módulo se comercializa como SSD1306, pero el controlador es compatible SH1106
+ * (RAM de 132 columnas, visibles 2..129): con la configuración de SSD1306 la imagen
+ * queda corrida 2 px y aparece una columna de ruido.
  *
  * @author Luciano Rojas
  * @date 2025-09
  */
 
-#ifndef DRV_SSD1306_H
-#define DRV_SSD1306_H
+#ifndef DRV_OLED_H
+#define DRV_OLED_H
 // --------------------------------------------------------------------------
 // Includes
 // --------------------------------------------------------------------------
@@ -20,15 +21,15 @@
 // Funciones
 // --------------------------------------------------------------------------
 /**
- * @brief Inicializa el display SSD1306.
+ * @brief Verifica que el display responda, lo inicializa con la GDDRAM limpia y lo enciende.
  *
  * @return u8g2_t* Puntero a la estructura U8G2 inicializada, o NULL si el display no responde.
  */
-u8g2_t* drv_ssd1306_init(void);
+u8g2_t* drv_oled_iniciar(void);
 
 /**
  * @brief Envía el contenido del buffer al display.
  */
-void drv_ssd1306_update(void);
+void drv_oled_actualizar(void);
 
-#endif /* DRV_SSD1306_H */
+#endif /* DRV_OLED_H */

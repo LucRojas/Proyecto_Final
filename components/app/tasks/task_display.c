@@ -5,7 +5,7 @@
 
 #include "task_display.h"
 #include "app_shared.h"
-#include "drv_ssd1306.h"
+#include "drv_oled.h"
 #include "u8g2.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -100,14 +100,14 @@ static void display_draw_splash(uint8_t angle)
 
     u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R, angle, end);
     u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R - 1, angle, end);
-    drv_ssd1306_update();
+    drv_oled_actualizar();
 }
 
 static bool display_init(void)
 {
     state = DISPLAY_STATE_SIN_DATOS;
 
-    u8g2 = drv_ssd1306_init();
+    u8g2 = drv_oled_iniciar();
     if (u8g2 == NULL) {
         ESP_LOGE(TAG, "Error al inicializar el display: la tarea finaliza");
         return false;
@@ -244,7 +244,7 @@ static void display_draw_main(EventBits_t bits)
     display_draw_tile(0, DISPLAY_TILE_BOT_Y, "TDS", "ppm", sensor.valid_tds, "%.0f", sensor.tds_ppm);
     display_draw_tile(DISPLAY_TILE_W, DISPLAY_TILE_BOT_Y, "TURB", "NTU", sensor.valid_ntu, "%.0f", sensor.turbidez_ntu);
 
-    drv_ssd1306_update();
+    drv_oled_actualizar();
 }
 
 static void display_draw_error(void)
@@ -265,7 +265,7 @@ static void display_draw_error(void)
     display_text_centered("Falla de lectura ADC", cx, 54);
     display_text_centered("Revisar ADS1115", cx, 64);
 
-    drv_ssd1306_update();
+    drv_oled_actualizar();
 }
 
 static bool display_poll(TickType_t timeout)

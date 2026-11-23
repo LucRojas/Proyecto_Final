@@ -13,6 +13,7 @@
 
 #include "drv_ads1115.h"
 #include "drv_i2c.h"
+#include "hardware.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,7 +34,7 @@ static SemaphoreHandle_t xSemaphoreADS1115 = NULL;
 static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 {
     uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };  /* MSB primero */
-    return drv_i2c_write(ADS1115_I2C_ADDRESS, data, sizeof(data));
+    return drv_i2c_write(HW_I2C_DIR_ADS1115, data, sizeof(data));
 }
 
 /**
@@ -42,7 +43,7 @@ static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 static esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
 {
     uint8_t data[2];
-    esp_err_t ret = drv_i2c_write_read(ADS1115_I2C_ADDRESS, reg, data, sizeof(data));
+    esp_err_t ret = drv_i2c_write_read(HW_I2C_DIR_ADS1115, reg, data, sizeof(data));
     if (ret == ESP_OK)
         *value = ((uint16_t)data[0] << 8) | data[1];  /* el ADS1115 transmite MSB primero */
     return ret;

@@ -7,6 +7,7 @@
  */
 
 #include "drv_i2c.h"
+#include "hardware.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -31,9 +32,9 @@ esp_err_t drv_i2c_init(void)
 
     i2c_master_bus_config_t bus_cfg = {
         .clk_source = I2C_CLK_SRC_DEFAULT,
-        .i2c_port = I2C_MASTER_PORT,
-        .sda_io_num = I2C_MASTER_SDA_IO,
-        .scl_io_num = I2C_MASTER_SCL_IO,
+        .i2c_port = HW_I2C_PUERTO,
+        .sda_io_num = HW_GPIO_I2C_SDA,
+        .scl_io_num = HW_GPIO_I2C_SCL,
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
@@ -51,7 +52,7 @@ esp_err_t drv_i2c_init(void)
     }
 
     ESP_LOGI(TAG, "Bus I2C inicializado en SDA=%d, SCL=%d, Freq=%dHz",
-             I2C_MASTER_SDA_IO, I2C_MASTER_SCL_IO, I2C_MASTER_FREQ_HZ);
+             HW_GPIO_I2C_SDA, HW_GPIO_I2C_SCL, HW_I2C_FREC_HZ);
 
     return ESP_OK;
 }
@@ -74,7 +75,7 @@ static esp_err_t drv_i2c_get_device(uint8_t addr, i2c_master_dev_handle_t *dev_h
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr,
-        .scl_speed_hz = I2C_MASTER_FREQ_HZ,
+        .scl_speed_hz = HW_I2C_FREC_HZ,
     };
 
     esp_err_t ret = i2c_master_bus_add_device(i2c_bus_handle, &dev_cfg, dev_handle);

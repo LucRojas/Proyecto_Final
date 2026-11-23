@@ -389,6 +389,15 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# Medidor de calidad de agua
+#
+CONFIG_DISPOSITIVO_ID="agua01"
+CONFIG_MQTT_URI_BROKER="mqtt://wq-server.local:1883"
+CONFIG_AP_SSID="ESP32-Setup"
+CONFIG_AP_CLAVE="esp32setup"
+# end of Medidor de calidad de agua
+
+#
 # Compiler options
 #
 CONFIG_COMPILER_OPTIMIZATION_DEBUG=y

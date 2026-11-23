@@ -3,10 +3,7 @@
  * @brief Driver de alimentación: detección de fuente externa, control del cargador
  *        y modo de bajo consumo del ESP32.
  *
- * VCC_DET: VBUS/2 (divisor R19/R20 de la placa del cargador), alto con fuente externa.
- * CHRG_EN: pin CE del TP4056 (activo alto, pull-up R16 a VD_IN). Sin fuente externa
- * debe quedar en bajo: en alto inyecta corriente en VD_IN y levanta el gate del
- * MOSFET del power-path (Q2).
+ * Pines VCC_DET y CHRG_EN: ver hardware.h.
  *
  * @author Luciano Rojas
  * @date 2026-11
@@ -17,14 +14,10 @@
 
 #include <stdbool.h>
 #include "esp_err.h"
-#include "driver/gpio.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define DRV_POWER_GPIO_VCC_DET  GPIO_NUM_27
-#define DRV_POWER_GPIO_CHRG_EN  GPIO_NUM_23
 
 /**
  * @brief Callback de cambio de VCC_DET. Se ejecuta en contexto de interrupción.

@@ -13,7 +13,7 @@
  * ts: hora de la medición en ms desde la época Unix (UTC), sincronizada por SNTP.
  * Se omite mientras la hora no esté sincronizada.
  *
- * Contrato de tópicos (device id = "agua01"):
+ * Contrato de tópicos (device id = CONFIG_DISPOSITIVO_ID, por defecto "agua01"):
  *   ca/agua01/estado                    -> "online"/"offline" (LWT, QoS1, retenido)
  *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valid_temp, valid_ph,
  *                                           valid_tds, valid_ntu, valid} (null si la lectura falló)
@@ -29,7 +29,7 @@
  *
  * Contrato completo: 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
  *
- * Configuración del broker: por defecto MQTT_BROKER_URI_DEFAULT y las credenciales
+ * Configuración del broker: por defecto CONFIG_MQTT_URI_BROKER (menuconfig) y las credenciales
  * de mqtt_secretos.h (no versionado). Puede sobreescribirse persistiendo en NVS
  * (namespace "mqtt_cfg") las claves "uri", "user" y "pass".
  */
@@ -55,10 +55,7 @@
 #include <math.h>
 #include <sys/time.h>
 
-#define DEVICE_ID "agua01"
-
-/* Broker por defecto: servidor RPi, resuelto por mDNS. Sobreescribible por NVS. */
-#define MQTT_BROKER_URI_DEFAULT "mqtt://wq-server.local:1883"
+#define DEVICE_ID CONFIG_DISPOSITIVO_ID
 
 #define TOPIC_STATUS    "ca/" DEVICE_ID "/estado"
 #define TOPIC_SENSORS   "ca/" DEVICE_ID "/telemetria/sensores"
@@ -136,7 +133,7 @@ static void mqtt_load_cfg(char *uri, size_t uri_len,
                           char *user, size_t user_len,
                           char *pass, size_t pass_len)
 {
-    strlcpy(uri, MQTT_BROKER_URI_DEFAULT, uri_len);
+    strlcpy(uri, CONFIG_MQTT_URI_BROKER, uri_len);
     strlcpy(user, MQTT_USER_DEFAULT, user_len);
     strlcpy(pass, MQTT_PASS_DEFAULT, pass_len);
 
