@@ -43,6 +43,8 @@
 #define BAT_CAL_DEFAULT      1.0f              /* Factor de calibración sin calibrar */
 #define BAT_CAL_MIN          0.9f
 #define BAT_CAL_MAX          1.1f
+#define BAT_CAL_REF_V_MIN    3.0f              /* Tensión de referencia admitida en BAT+ */
+#define BAT_CAL_REF_V_MAX    6.0f
 #define BAT_NSAMP            10                /* Muestras de la ráfaga */
 #define BAT_TRIM             2                 /* Muestras descartadas en cada extremo */
 
@@ -61,6 +63,8 @@
 
 #define BAT_NVS_NAMESPACE    "sensor_cal"
 #define BAT_NVS_KEY          "bat_k"
+
+#define POWER_SET_LEN (BINARY_SEM_LEN /* vcc_sem */ + CALIB_QUEUE_LEN /* calib_bat_queue */)
 
 static const char *TAG = "TASK_POWER";
 
@@ -98,7 +102,7 @@ static void power_vcc_isr_cb(void)
 static void power_init(void)
 {
     vcc_sem = xSemaphoreCreateBinary();
-    power_set = xQueueCreateSet(1 + CALIB_QUEUE_LEN);
+    power_set = xQueueCreateSet(POWER_SET_LEN);
     xQueueAddToSet(vcc_sem, power_set);
     xQueueAddToSet(calib_bat_queue, power_set);
 
@@ -154,16 +158,20 @@ static esp_err_t power_read_vain(float *v_ain)
 
 static void power_calibrate(const calib_cmd_t *cmd)
 {
-    calib_ack_t ack = { .cmd = *cmd, .value = 0.0f, .ok = false, .err = CALIB_ERR_NONE };
+    calib_ack_t ack;
+    calib_ack_init(&ack, cmd);
 
     if (cmd->action == CALIB_ACTION_RESET) {
         ack.value = BAT_CAL_DEFAULT;
+    } else if (cmd->ref < BAT_CAL_REF_V_MIN || cmd->ref > BAT_CAL_REF_V_MAX) {
+        ack.err = CALIB_ERR_REF_RANGO;
     } else {
         float v_ain = 0.0f;
         if (power_read_vain(&v_ain) != ESP_OK || v_ain <= 0.0f) {
             ack.err = CALIB_ERR_LECTURA;
         } else {
-            ack.value = cmd->ref / (v_ain * BAT_DIVIDER_RATIO);
+            ack.aux[0] = v_ain * BAT_DIVIDER_RATIO;
+            ack.value = cmd->ref / ack.aux[0];
             if (ack.value < BAT_CAL_MIN || ack.value > BAT_CAL_MAX) {
                 ESP_LOGW(TAG, "Calibracion bateria rechazada: factor=%.4f fuera de [%.2f, %.2f]",
                          ack.value, BAT_CAL_MIN, BAT_CAL_MAX);

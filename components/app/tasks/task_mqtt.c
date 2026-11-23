@@ -15,13 +15,19 @@
  *
  * Contrato de tópicos (device id = "agua01"):
  *   ca/agua01/estado                    -> "online"/"offline" (LWT, QoS1, retenido)
- *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, valid_temp, valid_ph, valid_tds, valid_ntu, valid}
+ *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valid_temp, valid_ph,
+ *                                           valid_tds, valid_ntu, valid}
+ *   ca/agua01/telemetria/crudos         -> {ts, temp_raw_c, v_ph, v_tds, v_turb} (null si la lectura falló)
  *   ca/agua01/telemetria/alimentacion   -> {ts, v, pct, charging, present, valid}
- *   ca/agua01/cmd/calibracion           <- {"sensor":"ph","point":4|7|10[,"ph":<pH real del buffer>]}
- *                                          | {"sensor":"tds","ec":1413} | {"sensor":"turb","point":"clear"}
- *                                          | {"sensor":"bat"[,"v":<tensión real en BAT+>]}
- *                                          | {"sensor":"ph|tds|turb|bat","action":"reset"}
- *   ca/agua01/cmd/calibracion/respuesta -> {sensor, action, point, ref, value, ok[, error]}
+ *   ca/agua01/cmd/calibracion           <- {"sensor":"temp","point":"bajo"} | {"sensor":"temp","point":"alto","ref":39.6}
+ *                                          | {"sensor":"ph","point":4|7|10} | {"sensor":"tds","ec":1413}
+ *                                          | {"sensor":"turb","point":"clear"} | {"sensor":"bat"[,"v":5.02]}
+ *                                          | {"sensor":"<sensor>","action":"reset"|"cancel"} (cancel: no en bat)
+ *   ca/agua01/cmd/calibracion/respuesta -> {sensor, action, point, estado:"esperando"}
+ *                                          | {sensor, action, point, ok, value[, error][, datos del sensor]}
+ *   ca/agua01/calibracion/estado        -> constantes y sesión abierta por sensor (QoS1, retenido)
+ *
+ * Contrato completo: 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
  *
  * Configuración del broker: por defecto MQTT_BROKER_URI_DEFAULT y las credenciales
  * de mqtt_secretos.h (no versionado). Puede sobreescribirse persistiendo en NVS
@@ -37,6 +43,7 @@
 #endif
 #include "mqtt_secretos.h"
 
+#include "freertos/semphr.h"
 #include "mqtt_client.h"
 #include "cJSON.h"
 #include "nvs.h"
@@ -55,9 +62,11 @@
 
 #define TOPIC_STATUS    "ca/" DEVICE_ID "/estado"
 #define TOPIC_SENSORS   "ca/" DEVICE_ID "/telemetria/sensores"
+#define TOPIC_RAW       "ca/" DEVICE_ID "/telemetria/crudos"
 #define TOPIC_POWER     "ca/" DEVICE_ID "/telemetria/alimentacion"
 #define TOPIC_CALIB     "ca/" DEVICE_ID "/cmd/calibracion"
 #define TOPIC_CALIB_ACK "ca/" DEVICE_ID "/cmd/calibracion/respuesta"
+#define TOPIC_CALIB_EST "ca/" DEVICE_ID "/calibracion/estado"
 
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_ONLINE  "online"
@@ -67,10 +76,9 @@
 #define SNTP_SERVER          "pool.ntp.org"
 #define TIME_VALID_MIN_EPOCH 1700000000 /* hora anterior a esta: no sincronizada */
 
-#define CALIB_PH_MAX_DEV  0.5   /* desvío máximo del pH real respecto del punto nominal */
 #define CALIB_BAT_V_DEF   5.0   /* tensión de referencia por defecto aplicada en BAT+ */
-#define CALIB_BAT_V_MIN   3.0
-#define CALIB_BAT_V_MAX   6.0
+
+#define CALIB_SENSOR_N (CALIB_SENSOR_BAT + 1)
 
 static const char *TAG = "TASK_MQTT";
 
@@ -78,6 +86,30 @@ static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
 static bool s_client_started;
 static bool s_sntp_started;
+static SemaphoreHandle_t s_conn_sem; /* conexión al broker: publicar el estado de calibración */
+
+static calib_estado_sensor_t s_estado_sensor;
+static calib_estado_bat_t s_estado_bat;
+static bool s_has_estado_sensor;
+static bool s_has_estado_bat;
+
+/* Leídas desde el handler de eventos de esp-mqtt: sensor + 1, 0 = ninguno. */
+static volatile uint8_t s_sesion_abierta;
+static volatile uint8_t s_espera_en_curso;
+
+/* Orden de publicación de los puntos (el del procedimiento). */
+static const calib_point_t CALIB_POINT_ORDER[] = {
+    CALIB_POINT_TEMP_BAJO, CALIB_POINT_TEMP_ALTO,
+    CALIB_POINT_PH_7, CALIB_POINT_PH_4, CALIB_POINT_PH_10,
+    CALIB_POINT_TURB_CLEAR,
+};
+
+static const char *const CALIB_AUX_NAMES[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
+    [CALIB_SENSOR_TEMP] = { "offset_c" },
+    [CALIB_SENSOR_PH]   = { "tension_ph7_v", "pct_acida", "pct_basica" },
+    [CALIB_SENSOR_TDS]  = { "v" },
+    [CALIB_SENSOR_BAT]  = { "v_medida" },
+};
 
 /**
  * @brief Carga la configuración del broker desde NVS, con valores por defecto.
@@ -108,6 +140,7 @@ static void mqtt_load_cfg(char *uri, size_t uri_len,
 static const char *mqtt_calib_sensor_name(calib_sensor_t sensor)
 {
     switch (sensor) {
+        case CALIB_SENSOR_TEMP: return "temp";
         case CALIB_SENSOR_PH:   return "ph";
         case CALIB_SENSOR_TDS:  return "tds";
         case CALIB_SENSOR_TURB: return "turb";
@@ -116,94 +149,198 @@ static const char *mqtt_calib_sensor_name(calib_sensor_t sensor)
     return "?";
 }
 
+static const char *mqtt_calib_action_name(calib_action_t action)
+{
+    switch (action) {
+        case CALIB_ACTION_POINT:  return "point";
+        case CALIB_ACTION_RESET:  return "reset";
+        case CALIB_ACTION_CANCEL: return "cancel";
+    }
+    return "?";
+}
+
 static const char *mqtt_calib_err_text(calib_err_t err)
 {
     switch (err) {
-        case CALIB_ERR_NONE:    return "";
-        case CALIB_ERR_SISTEMA: return "sistema en error";
-        case CALIB_ERR_LECTURA: return "fallo de lectura";
-        case CALIB_ERR_RANGO:   return "fuera de rango";
-        case CALIB_ERR_NVS:     return "error de NVS";
+        case CALIB_ERR_NONE:            return "";
+        case CALIB_ERR_SISTEMA:         return "sistema en error";
+        case CALIB_ERR_OCUPADO:         return "ocupado";
+        case CALIB_ERR_SESION_TEMP:     return "sesion abierta de temperatura";
+        case CALIB_ERR_SESION_PH:       return "sesion abierta de ph";
+        case CALIB_ERR_LECTURA:         return "fallo de lectura";
+        case CALIB_ERR_INESTABLE:       return "inestable";
+        case CALIB_ERR_CANCELADO:       return "cancelado";
+        case CALIB_ERR_TEMP_RANGO:      return "temperatura fuera de rango";
+        case CALIB_ERR_REF_RANGO:       return "referencia fuera de rango";
+        case CALIB_ERR_FALTA_BAJO:      return "falta punto bajo";
+        case CALIB_ERR_PUNTO_INVALIDO:  return "punto invalido";
+        case CALIB_ERR_NO_CORRESPONDE:  return "no corresponde al punto";
+        case CALIB_ERR_PUNTOS_CERCANOS: return "puntos muy cercanos";
+        case CALIB_ERR_RANGO:           return "fuera de rango";
+        case CALIB_ERR_RANGO_SENSOR:    return "fuera de rango del sensor";
+        case CALIB_ERR_NVS:             return "error de NVS";
     }
     return "?";
 }
 
 /**
- * @brief Interpreta un comando de calibración JSON. Devuelve false si es inválido.
+ * @brief Punto como valor JSON: número en pH, texto en temperatura y turbidez.
  */
-static bool mqtt_parse_calib(const char *data, int len, calib_cmd_t *cmd)
+static cJSON *mqtt_point_json(calib_point_t point)
+{
+    switch (point) {
+        case CALIB_POINT_TEMP_BAJO:  return cJSON_CreateString("bajo");
+        case CALIB_POINT_TEMP_ALTO:  return cJSON_CreateString("alto");
+        case CALIB_POINT_PH_4:       return cJSON_CreateNumber(4);
+        case CALIB_POINT_PH_7:       return cJSON_CreateNumber(7);
+        case CALIB_POINT_PH_10:      return cJSON_CreateNumber(10);
+        case CALIB_POINT_TURB_CLEAR: return cJSON_CreateString("clear");
+        case CALIB_POINT_NONE:       break;
+    }
+    return NULL;
+}
+
+static void mqtt_add_points(cJSON *root, const char *name, uint8_t mask)
+{
+    cJSON *arr = cJSON_AddArrayToObject(root, name);
+    for (size_t i = 0; arr != NULL && i < sizeof(CALIB_POINT_ORDER) / sizeof(CALIB_POINT_ORDER[0]); i++) {
+        if (mask & CALIB_POINT_BIT(CALIB_POINT_ORDER[i])) {
+            cJSON_AddItemToArray(arr, mqtt_point_json(CALIB_POINT_ORDER[i]));
+        }
+    }
+}
+
+static void mqtt_add_number_if(cJSON *root, const char *name, float v)
+{
+    if (name != NULL && !isnan(v)) {
+        cJSON_AddNumberToObject(root, name, v);
+    }
+}
+
+static bool mqtt_parse_calib_point(const cJSON *root, calib_cmd_t *cmd, calib_err_t *err)
+{
+    const cJSON *point = cJSON_GetObjectItem(root, "point");
+    const cJSON *ref = cJSON_GetObjectItem(root, "ref");
+    const cJSON *ec = cJSON_GetObjectItem(root, "ec");
+    const cJSON *v = cJSON_GetObjectItem(root, "v");
+
+    switch (cmd->sensor) {
+        case CALIB_SENSOR_TEMP:
+            if (cJSON_IsString(point) && strcmp(point->valuestring, "bajo") == 0) {
+                cmd->point = CALIB_POINT_TEMP_BAJO;
+                return true;
+            }
+            if (cJSON_IsString(point) && strcmp(point->valuestring, "alto") == 0 && cJSON_IsNumber(ref)) {
+                cmd->point = CALIB_POINT_TEMP_ALTO;
+                cmd->ref = (float)ref->valuedouble;
+                return true;
+            }
+            return false;
+        case CALIB_SENSOR_PH:
+            if (!cJSON_IsNumber(point)) {
+                return false;
+            }
+            if (point->valuedouble == 4.0) {
+                cmd->point = CALIB_POINT_PH_4;
+            } else if (point->valuedouble == 7.0) {
+                cmd->point = CALIB_POINT_PH_7;
+            } else if (point->valuedouble == 10.0) {
+                cmd->point = CALIB_POINT_PH_10;
+            } else {
+                *err = CALIB_ERR_PUNTO_INVALIDO;
+            }
+            return true;
+        case CALIB_SENSOR_TDS:
+            if (!cJSON_IsNumber(ec)) {
+                return false;
+            }
+            cmd->ref = (float)ec->valuedouble;
+            return true;
+        case CALIB_SENSOR_TURB:
+            cmd->point = CALIB_POINT_TURB_CLEAR;
+            return cJSON_IsString(point) && strcmp(point->valuestring, "clear") == 0;
+        case CALIB_SENSOR_BAT:
+            cmd->ref = CALIB_BAT_V_DEF;
+            if (v == NULL) {
+                return true;
+            }
+            cmd->ref = (float)v->valuedouble;
+            return cJSON_IsNumber(v);
+    }
+    return false;
+}
+
+/**
+ * @brief Interpreta un comando de calibración JSON.
+ * @return false si el comando es inválido. Con true, err != CALIB_ERR_NONE indica un
+ *         comando bien formado que se rechaza sin pasarlo a la tarea (se responde err).
+ */
+static bool mqtt_parse_calib(const char *data, int len, calib_cmd_t *cmd, calib_err_t *err)
 {
     cJSON *root = cJSON_ParseWithLength(data, len);
     if (root == NULL) {
         return false;
     }
 
+    *cmd = (calib_cmd_t){ .point = CALIB_POINT_NONE, .ref = 0.0f };
+    *err = CALIB_ERR_NONE;
     bool ok = false;
     const cJSON *sensor = cJSON_GetObjectItem(root, "sensor");
     const cJSON *action = cJSON_GetObjectItem(root, "action");
-    const cJSON *point = cJSON_GetObjectItem(root, "point");
-    const cJSON *ec = cJSON_GetObjectItem(root, "ec");
-    const cJSON *ph = cJSON_GetObjectItem(root, "ph");
-    const cJSON *v = cJSON_GetObjectItem(root, "v");
 
     if (cJSON_IsString(sensor)) {
-        if (strcmp(sensor->valuestring, "ph") == 0) {
-            cmd->sensor = CALIB_SENSOR_PH;
-            ok = true;
-        } else if (strcmp(sensor->valuestring, "tds") == 0) {
-            cmd->sensor = CALIB_SENSOR_TDS;
-            ok = true;
-        } else if (strcmp(sensor->valuestring, "turb") == 0) {
-            cmd->sensor = CALIB_SENSOR_TURB;
-            ok = true;
-        } else if (strcmp(sensor->valuestring, "bat") == 0) {
-            cmd->sensor = CALIB_SENSOR_BAT;
-            ok = true;
+        for (int i = 0; i < CALIB_SENSOR_N; i++) {
+            if (strcmp(sensor->valuestring, mqtt_calib_sensor_name((calib_sensor_t)i)) == 0) {
+                cmd->sensor = (calib_sensor_t)i;
+                ok = true;
+                break;
+            }
         }
     }
 
     if (ok) {
-        cmd->point = 0.0f;
-        cmd->ref = 0.0f;
-        if (cJSON_IsString(action) && strcmp(action->valuestring, "reset") == 0) {
-            cmd->action = CALIB_ACTION_RESET;
-        } else {
+        if (action == NULL || (cJSON_IsString(action) && strcmp(action->valuestring, "point") == 0)) {
             cmd->action = CALIB_ACTION_POINT;
-            switch (cmd->sensor) {
-                case CALIB_SENSOR_PH:
-                    ok = cJSON_IsNumber(point) &&
-                         (point->valuedouble == 4.0 || point->valuedouble == 7.0 || point->valuedouble == 10.0);
-                    if (ok) {
-                        cmd->point = (float)point->valuedouble;
-                        cmd->ref = cmd->point;
-                        if (ph != NULL) {
-                            ok = cJSON_IsNumber(ph) &&
-                                 fabs(ph->valuedouble - point->valuedouble) <= CALIB_PH_MAX_DEV;
-                            cmd->ref = (float)ph->valuedouble;
-                        }
-                    }
-                    break;
-                case CALIB_SENSOR_TDS:
-                    ok = cJSON_IsNumber(ec) && ec->valuedouble > 0.0;
-                    if (ok) cmd->ref = (float)ec->valuedouble;
-                    break;
-                case CALIB_SENSOR_TURB:
-                    ok = cJSON_IsString(point) && strcmp(point->valuestring, "clear") == 0;
-                    break;
-                case CALIB_SENSOR_BAT:
-                    cmd->ref = CALIB_BAT_V_DEF;
-                    if (v != NULL) {
-                        ok = cJSON_IsNumber(v) &&
-                             v->valuedouble >= CALIB_BAT_V_MIN && v->valuedouble <= CALIB_BAT_V_MAX;
-                        cmd->ref = (float)v->valuedouble;
-                    }
-                    break;
-            }
+            ok = mqtt_parse_calib_point(root, cmd, err);
+        } else if (cJSON_IsString(action) && strcmp(action->valuestring, "reset") == 0) {
+            cmd->action = CALIB_ACTION_RESET;
+        } else if (cJSON_IsString(action) && strcmp(action->valuestring, "cancel") == 0 &&
+                   cmd->sensor != CALIB_SENSOR_BAT) {
+            cmd->action = CALIB_ACTION_CANCEL;
+        } else {
+            ok = false;
         }
     }
 
     cJSON_Delete(root);
     return ok;
+}
+
+static void mqtt_publish_calib_ack(const calib_ack_t *a);
+
+/**
+ * @brief Un sensor a la vez: task_power no ve las sesiones ni las esperas de task_sensor.
+ */
+static calib_err_t mqtt_calib_bat_bloqueo(void)
+{
+    if (s_espera_en_curso != 0) {
+        return CALIB_ERR_OCUPADO;
+    }
+    if (s_sesion_abierta == CALIB_SENSOR_TEMP + 1) {
+        return CALIB_ERR_SESION_TEMP;
+    }
+    if (s_sesion_abierta == CALIB_SENSOR_PH + 1) {
+        return CALIB_ERR_SESION_PH;
+    }
+    return CALIB_ERR_NONE;
+}
+
+static void mqtt_reject_calib(const calib_cmd_t *cmd, calib_err_t err)
+{
+    calib_ack_t ack;
+    calib_ack_init(&ack, cmd);
+    ack.err = err;
+    mqtt_publish_calib_ack(&ack);
 }
 
 static void mqtt_handle_data(const esp_mqtt_event_handle_t event)
@@ -218,15 +355,23 @@ static void mqtt_handle_data(const esp_mqtt_event_handle_t event)
     }
 
     calib_cmd_t cmd;
-    if (!mqtt_parse_calib(event->data, event->data_len, &cmd)) {
+    calib_err_t err;
+    if (!mqtt_parse_calib(event->data, event->data_len, &cmd, &err)) {
         ESP_LOGW(TAG, "Comando de calibracion invalido: %.*s", event->data_len, event->data);
         esp_mqtt_client_publish(s_client, TOPIC_CALIB_ACK, "{\"ok\":false,\"error\":\"comando invalido\"}", 0, 1, 0);
+        return;
+    }
+    if (err == CALIB_ERR_NONE && cmd.sensor == CALIB_SENSOR_BAT && cmd.action == CALIB_ACTION_POINT) {
+        err = mqtt_calib_bat_bloqueo();
+    }
+    if (err != CALIB_ERR_NONE) {
+        mqtt_reject_calib(&cmd, err);
         return;
     }
     QueueHandle_t dest = (cmd.sensor == CALIB_SENSOR_BAT) ? calib_bat_queue : calib_cmd_queue;
     if (xQueueSend(dest, &cmd, 0) != pdTRUE) {
         ESP_LOGW(TAG, "Cola de calibracion llena, comando descartado");
-        esp_mqtt_client_publish(s_client, TOPIC_CALIB_ACK, "{\"ok\":false,\"error\":\"ocupado\"}", 0, 1, 0);
+        mqtt_reject_calib(&cmd, CALIB_ERR_OCUPADO);
     }
 }
 
@@ -262,6 +407,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
             s_connected = true;
             esp_mqtt_client_publish(s_client, TOPIC_STATUS, MQTT_STATUS_ONLINE, 0, 1, 1);
             esp_mqtt_client_subscribe(s_client, TOPIC_CALIB, 1);
+            xSemaphoreGive(s_conn_sem);
             ESP_LOGI(TAG, "Conectado al broker MQTT");
             break;
         case MQTT_EVENT_DATA:
@@ -282,14 +428,14 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
 /**
  * @brief Publica un objeto JSON en un tópico y libera la cadena.
  */
-static void mqtt_publish_json(const char *topic, cJSON *root, int qos)
+static void mqtt_publish_json(const char *topic, cJSON *root, int qos, int retain)
 {
     if (root == NULL) {
         return;
     }
     char *payload = cJSON_PrintUnformatted(root);
     if (payload != NULL) {
-        esp_mqtt_client_publish(s_client, topic, payload, 0, qos, 0);
+        esp_mqtt_client_publish(s_client, topic, payload, 0, qos, retain);
         cJSON_free(payload);
     }
     cJSON_Delete(root);
@@ -328,12 +474,36 @@ static void mqtt_publish_sensors(const sensor_data_t *s, int qos)
     cJSON_AddNumberToObject(root, "ph", s->ph);
     cJSON_AddNumberToObject(root, "tds_ppm", s->tds_ppm);
     cJSON_AddNumberToObject(root, "ntu", s->turbidez_ntu);
+    cJSON_AddBoolToObject(root, "tds_saturado", s->tds_saturado);
     cJSON_AddBoolToObject(root, "valid_temp", s->valid_temp);
     cJSON_AddBoolToObject(root, "valid_ph", s->valid_ph);
     cJSON_AddBoolToObject(root, "valid_tds", s->valid_tds);
     cJSON_AddBoolToObject(root, "valid_ntu", s->valid_ntu);
     cJSON_AddBoolToObject(root, "valid", s->valid);
-    mqtt_publish_json(TOPIC_SENSORS, root, qos);
+    mqtt_publish_json(TOPIC_SENSORS, root, qos, 0);
+}
+
+static void mqtt_add_number_or_null(cJSON *root, const char *name, float v, bool valid)
+{
+    if (valid) {
+        cJSON_AddNumberToObject(root, name, v);
+    } else {
+        cJSON_AddNullToObject(root, name);
+    }
+}
+
+static void mqtt_publish_raw(const sensor_data_t *s, int qos)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    mqtt_add_ts(root, s->t_us);
+    mqtt_add_number_or_null(root, "temp_raw_c", s->temp_raw_c, s->valid_temp);
+    mqtt_add_number_or_null(root, "v_ph", s->v_ph, s->valid_ph);
+    mqtt_add_number_or_null(root, "v_tds", s->v_tds, s->valid_tds);
+    mqtt_add_number_or_null(root, "v_turb", s->v_turb, s->valid_ntu);
+    mqtt_publish_json(TOPIC_RAW, root, qos, 0);
 }
 
 static void mqtt_publish_power(const power_event_t *p, int qos)
@@ -348,7 +518,7 @@ static void mqtt_publish_power(const power_event_t *p, int qos)
     cJSON_AddBoolToObject(root, "charging", p->charging);
     cJSON_AddBoolToObject(root, "present", p->present);
     cJSON_AddBoolToObject(root, "valid", p->valid);
-    mqtt_publish_json(TOPIC_POWER, root, qos);
+    mqtt_publish_json(TOPIC_POWER, root, qos, 0);
 }
 
 static void mqtt_publish_calib_ack(const calib_ack_t *a)
@@ -358,15 +528,93 @@ static void mqtt_publish_calib_ack(const calib_ack_t *a)
         return;
     }
     cJSON_AddStringToObject(root, "sensor", mqtt_calib_sensor_name(a->cmd.sensor));
-    cJSON_AddStringToObject(root, "action", a->cmd.action == CALIB_ACTION_RESET ? "reset" : "point");
-    cJSON_AddNumberToObject(root, "point", a->cmd.point);
-    cJSON_AddNumberToObject(root, "ref", a->cmd.ref);
-    cJSON_AddNumberToObject(root, "value", a->value);
-    cJSON_AddBoolToObject(root, "ok", a->ok);
-    if (!a->ok) {
-        cJSON_AddStringToObject(root, "error", mqtt_calib_err_text(a->err));
+    cJSON_AddStringToObject(root, "action", mqtt_calib_action_name(a->cmd.action));
+    cJSON *point = mqtt_point_json(a->cmd.point);
+    if (point != NULL) {
+        cJSON_AddItemToObject(root, "point", point);
     }
-    mqtt_publish_json(TOPIC_CALIB_ACK, root, 1);
+
+    if (a->esperando) {
+        cJSON_AddStringToObject(root, "estado", "esperando");
+    } else {
+        cJSON_AddBoolToObject(root, "ok", a->ok);
+        if (!a->ok) {
+            cJSON_AddStringToObject(root, "error", mqtt_calib_err_text(a->err));
+        }
+        mqtt_add_number_if(root, "value", a->value);
+        for (int i = 0; i < CALIB_ACK_AUX_N; i++) {
+            mqtt_add_number_if(root, CALIB_AUX_NAMES[a->cmd.sensor][i], a->aux[i]);
+        }
+        mqtt_add_number_if(root, "temp", a->temp);
+        if (a->has_faltan) {
+            mqtt_add_points(root, "faltan", a->faltan);
+        }
+    }
+    mqtt_publish_json(TOPIC_CALIB_ACK, root, 1, 0);
+}
+
+/**
+ * @brief Sigue las esperas de estabilidad en curso (para bloquear la calibración de batería).
+ */
+static void mqtt_track_calib_ack(const calib_ack_t *a)
+{
+    if (a->esperando) {
+        s_espera_en_curso = a->cmd.sensor + 1;
+    } else if (a->cmd.action == CALIB_ACTION_POINT && a->err != CALIB_ERR_OCUPADO &&
+               s_espera_en_curso == a->cmd.sensor + 1) {
+        s_espera_en_curso = 0;
+    }
+}
+
+static cJSON *mqtt_add_calib_obj(cJSON *root, const char *name, bool calibrado)
+{
+    cJSON *obj = cJSON_AddObjectToObject(root, name);
+    if (obj != NULL) {
+        cJSON_AddBoolToObject(obj, "calibrado", calibrado);
+    }
+    return obj;
+}
+
+static void mqtt_publish_calib_estado(void)
+{
+    if (!s_connected || (!s_has_estado_sensor && !s_has_estado_bat)) {
+        return;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    if (s_has_estado_sensor) {
+        const calib_estado_sensor_t *e = &s_estado_sensor;
+        cJSON *o = mqtt_add_calib_obj(root, "temp", e->temp.calibrado);
+        mqtt_add_number_if(o, "ganancia", e->temp.ganancia);
+        mqtt_add_number_if(o, "offset_c", e->temp.offset_c);
+
+        o = mqtt_add_calib_obj(root, "ph", e->ph.calibrado);
+        mqtt_add_number_if(o, "tension_ph7_v", e->ph.tension_ph7_v);
+        mqtt_add_number_if(o, "pendiente_acida_v_ph", e->ph.pendiente_acida_v_ph);
+        mqtt_add_number_if(o, "pendiente_basica_v_ph", e->ph.pendiente_basica_v_ph);
+        mqtt_add_number_if(o, "pct_acida", e->ph.pct_acida);
+        mqtt_add_number_if(o, "pct_basica", e->ph.pct_basica);
+
+        o = mqtt_add_calib_obj(root, "tds", e->tds.calibrado);
+        mqtt_add_number_if(o, "constante_k", e->tds.constante_k);
+
+        o = mqtt_add_calib_obj(root, "turb", e->turb.calibrado);
+        mqtt_add_number_if(o, "tension_agua_limpia_v", e->turb.tension_agua_limpia_v);
+    }
+    if (s_has_estado_bat) {
+        cJSON *o = mqtt_add_calib_obj(root, "bat", s_estado_bat.calibrado);
+        mqtt_add_number_if(o, "factor_k", s_estado_bat.factor_k);
+    }
+    if (s_has_estado_sensor && s_estado_sensor.sesion.abierta) {
+        cJSON *o = cJSON_AddObjectToObject(root, "sesion");
+        if (o != NULL) {
+            cJSON_AddStringToObject(o, "sensor", mqtt_calib_sensor_name(s_estado_sensor.sesion.sensor));
+            mqtt_add_points(o, "puntos", s_estado_sensor.sesion.puntos);
+        }
+    }
+    mqtt_publish_json(TOPIC_CALIB_EST, root, 1, 1);
 }
 
 static void mqtt_init_client(void)
@@ -375,6 +623,9 @@ static void mqtt_init_client(void)
     static char user[48];
     static char pass[64];
     mqtt_load_cfg(uri, sizeof(uri), user, sizeof(user), pass, sizeof(pass));
+
+    s_conn_sem = xSemaphoreCreateBinary();
+    xQueueAddToSet(s_conn_sem, mqtt_queue_set);
 
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = uri,
@@ -430,6 +681,7 @@ static void mqtt_run(void)
         sensor_data_t sensors;
         if (xQueueReceive(sensor_data_mqtt_queue, &sensors, 0) == pdTRUE && s_connected) {
             mqtt_publish_sensors(&sensors, 0);
+            mqtt_publish_raw(&sensors, 0);
         }
     } else if (member == power_event_mqtt_queue) {
         power_event_t power;
@@ -438,9 +690,26 @@ static void mqtt_run(void)
         }
     } else if (member == calib_ack_queue) {
         calib_ack_t ack;
-        if (xQueueReceive(calib_ack_queue, &ack, 0) == pdTRUE && s_connected) {
-            mqtt_publish_calib_ack(&ack);
+        if (xQueueReceive(calib_ack_queue, &ack, 0) == pdTRUE) {
+            mqtt_track_calib_ack(&ack);
+            if (s_connected) {
+                mqtt_publish_calib_ack(&ack);
+            }
         }
+    } else if (member == calib_estado_sensor_queue) {
+        if (xQueueReceive(calib_estado_sensor_queue, &s_estado_sensor, 0) == pdTRUE) {
+            s_has_estado_sensor = true;
+            s_sesion_abierta = s_estado_sensor.sesion.abierta ? s_estado_sensor.sesion.sensor + 1 : 0;
+            mqtt_publish_calib_estado();
+        }
+    } else if (member == calib_estado_bat_queue) {
+        if (xQueueReceive(calib_estado_bat_queue, &s_estado_bat, 0) == pdTRUE) {
+            s_has_estado_bat = true;
+            mqtt_publish_calib_estado();
+        }
+    } else if (member == s_conn_sem) {
+        xSemaphoreTake(s_conn_sem, 0);
+        mqtt_publish_calib_estado();
     }
 }
 

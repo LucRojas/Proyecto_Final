@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/event_groups.h"
@@ -20,10 +21,15 @@ extern "C" {
  * @brief Mensaje publicado por task_sensor con la última medición de todos los sensores.
  */
 typedef struct {
-    float temperatura_c;
+    float temperatura_c; /* corregida con la calibración */
     float ph;
     float tds_ppm;
     float turbidez_ntu;
+    float temp_raw_c;    /* DS18B20 sin corregir */
+    float v_ph;          /* tensiones filtradas (V) */
+    float v_tds;
+    float v_turb;        /* en la salida del módulo (antes del divisor) */
+    bool tds_saturado;   /* salida del módulo de TDS saturada: tds_ppm es un mínimo */
     bool valid_temp;
     bool valid_ph;
     bool valid_tds;
@@ -57,7 +63,8 @@ typedef struct {
  * @brief Sensor destino de un comando de calibración.
  */
 typedef enum {
-    CALIB_SENSOR_PH = 0,
+    CALIB_SENSOR_TEMP = 0,
+    CALIB_SENSOR_PH,
     CALIB_SENSOR_TDS,
     CALIB_SENSOR_TURB,
     CALIB_SENSOR_BAT,
@@ -66,41 +73,118 @@ typedef enum {
 typedef enum {
     CALIB_ACTION_POINT = 0,
     CALIB_ACTION_RESET,
+    CALIB_ACTION_CANCEL,
 } calib_action_t;
+
+/**
+ * @brief Punto de calibración. También se usa como bit en las máscaras de puntos (CALIB_POINT_BIT).
+ */
+typedef enum {
+    CALIB_POINT_NONE = 0,
+    CALIB_POINT_TEMP_BAJO,
+    CALIB_POINT_TEMP_ALTO,
+    CALIB_POINT_PH_4,
+    CALIB_POINT_PH_7,
+    CALIB_POINT_PH_10,
+    CALIB_POINT_TURB_CLEAR,
+} calib_point_t;
+
+#define CALIB_POINT_BIT(p) ((uint8_t)(1u << (p)))
 
 typedef enum {
     CALIB_ERR_NONE = 0,
-    CALIB_ERR_SISTEMA,   /* sistema en ERROR: no se calibra */
-    CALIB_ERR_LECTURA,   /* fallo de lectura del canal */
-    CALIB_ERR_RANGO,     /* resultado fuera de los límites de validación */
-    CALIB_ERR_NVS,       /* no se pudo persistir */
+    CALIB_ERR_SISTEMA,         /* sistema en ERROR: no se calibra */
+    CALIB_ERR_OCUPADO,         /* otra espera en curso o cola llena */
+    CALIB_ERR_SESION_TEMP,     /* punto de otro sensor con la sesión de temperatura abierta */
+    CALIB_ERR_SESION_PH,       /* punto de otro sensor con la sesión de pH abierta */
+    CALIB_ERR_LECTURA,         /* fallo de lectura durante la espera */
+    CALIB_ERR_INESTABLE,       /* no se estabilizó en el tiempo límite */
+    CALIB_ERR_CANCELADO,       /* cancelado durante la espera */
+    CALIB_ERR_TEMP_RANGO,      /* solución fuera del rango de temperatura */
+    CALIB_ERR_REF_RANGO,       /* referencia del operador fuera de rango */
+    CALIB_ERR_FALTA_BAJO,      /* temperatura: punto alto sin punto bajo vigente */
+    CALIB_ERR_PUNTO_INVALIDO,  /* pH: punto distinto de 4, 7 o 10 */
+    CALIB_ERR_NO_CORRESPONDE,  /* la lectura no corresponde al punto pedido */
+    CALIB_ERR_PUNTOS_CERCANOS, /* temperatura: puntos muy cercanos */
+    CALIB_ERR_RANGO,           /* constante calculada fuera de los límites */
+    CALIB_ERR_RANGO_SENSOR,    /* TDS: sonda fuera del agua o salida saturada */
+    CALIB_ERR_NVS,             /* no se pudo persistir */
 } calib_err_t;
 
 /**
  * @brief Comando de calibración (desde MQTT o, a futuro, un botón).
  *
- * point: pH -> punto nominal del buffer (4, 7, 10); resto -> sin uso.
- * ref:   pH -> pH real del buffer a la temperatura actual; TDS -> EC de la solución (uS/cm);
- *        batería -> tensión real aplicada en BAT+ (V); turbidez -> sin uso.
+ * ref: temperatura (punto alto) -> lectura del termómetro (°C); TDS -> EC del patrón a 25 °C (uS/cm);
+ *      batería -> tensión medida en BAT+ (V); resto -> sin uso.
  */
 typedef struct {
     calib_sensor_t sensor;
     calib_action_t action;
-    float point;
+    calib_point_t point;
     float ref;
 } calib_cmd_t;
 
+#define CALIB_ACK_AUX_N 3
+
 /**
- * @brief Resultado de un comando de calibración.
+ * @brief Respuesta a un comando de calibración: intermedia (esperando) o final.
  *
- * value: pH/turbidez -> tensión guardada (V); TDS -> constante K; batería -> factor de calibración.
+ * Los campos en NAN no se publican. value y aux según el sensor:
+ *   temp: value = T_raw (bajo) o ganancia (alto);  aux = {offset_c}
+ *   ph:   value = V del punto;                     aux = {tension_ph7_v, pct_acida, pct_basica}
+ *   tds:  value = K;                               aux = {v}
+ *   turb: value = V_limpia (salida del módulo)
+ *   bat:  value = factor k;                        aux = {v_medida}
  */
 typedef struct {
     calib_cmd_t cmd;
-    float value;
+    bool esperando;
     bool ok;
     calib_err_t err;
+    float value;
+    float aux[CALIB_ACK_AUX_N];
+    float temp;
+    bool has_faltan;
+    uint8_t faltan; /* pH: máscara CALIB_POINT_BIT de los puntos que faltan */
 } calib_ack_t;
+
+static inline void calib_ack_init(calib_ack_t *a, const calib_cmd_t *cmd)
+{
+    *a = (calib_ack_t){ .cmd = *cmd, .value = NAN, .temp = NAN };
+    for (int i = 0; i < CALIB_ACK_AUX_N; i++) {
+        a->aux[i] = NAN;
+    }
+}
+
+/**
+ * @brief Estado de calibración de los sensores de task_sensor (para calibracion/estado).
+ */
+typedef struct {
+    struct { bool calibrado; float ganancia; float offset_c; } temp;
+    struct {
+        bool calibrado;
+        float tension_ph7_v;
+        float pendiente_acida_v_ph;
+        float pendiente_basica_v_ph;
+        float pct_acida;
+        float pct_basica;
+    } ph;
+    struct { bool calibrado; float constante_k; } tds;
+    struct { bool calibrado; float tension_agua_limpia_v; } turb;
+    struct {
+        bool abierta;
+        calib_sensor_t sensor;
+        uint8_t puntos; /* máscara CALIB_POINT_BIT de los puntos tomados */
+    } sesion;
+} calib_estado_sensor_t;
+
+/**
+ * @brief Estado de calibración de la batería (task_power).
+ */
+typedef struct {
+    bool calibrado;
+    float factor_k;
+} calib_estado_bat_t;
 
 /**
  * @brief Estados posibles de la máquina de estados principal (task_system).
@@ -134,13 +218,26 @@ extern QueueHandle_t power_event_mqtt_queue;
 /* Fan-out de batería hacia task_display (power_event_queue la consume task_system). */
 extern QueueHandle_t power_event_display_queue;
 
+/* Buzón: cola de largo 1 que el productor actualiza con xQueueOverwrite (solo vale el último dato). */
+#define APP_MAILBOX_LEN 1
 #define CALIB_QUEUE_LEN 4
+#define BINARY_SEM_LEN  1
+
+/* Un queue set debe tener como largo la suma de los largos de sus miembros. */
+#define MQTT_QUEUE_SET_LEN (APP_MAILBOX_LEN   /* sensor_data_mqtt_queue */    \
+                          + APP_MAILBOX_LEN   /* power_event_mqtt_queue */    \
+                          + CALIB_QUEUE_LEN   /* calib_ack_queue */           \
+                          + APP_MAILBOX_LEN   /* calib_estado_sensor_queue */ \
+                          + APP_MAILBOX_LEN   /* calib_estado_bat_queue */    \
+                          + BINARY_SEM_LEN)   /* semáforo de conexión de task_mqtt */
 
 extern QueueHandle_t calib_cmd_queue;     /* -> task_sensor */
 extern QueueHandle_t calib_bat_queue;     /* -> task_power */
 extern QueueHandle_t calib_ack_queue;
+extern QueueHandle_t calib_estado_sensor_queue; /* task_sensor -> task_mqtt (largo 1, overwrite) */
+extern QueueHandle_t calib_estado_bat_queue;    /* task_power -> task_mqtt (largo 1, overwrite) */
 
-/* Conjunto de las colas que consume task_mqtt (sensores, batería y acks). */
+/* Conjunto de las colas que consume task_mqtt (sensores, batería, acks y estado de calibración). */
 extern QueueSetHandle_t mqtt_queue_set;
 
 #ifdef __cplusplus

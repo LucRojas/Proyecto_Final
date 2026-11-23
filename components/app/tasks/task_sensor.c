@@ -59,6 +59,7 @@
 #define TDS_POLY_A3       133.42f
 #define TDS_POLY_A2       (-255.86f)
 #define TDS_POLY_A1       857.39f
+#define TDS_V_SATURACION  2.25f /* salida del módulo saturada (V) */
 
 /* Turbidez (DFRobot SEN0189 a 5 V, divisor 1/2 hacia el ADC) */
 #define TURB_DIVIDER_RATIO    2.0f
@@ -360,9 +361,13 @@ static calib_err_t cal_point_turb(float *value)
 
 static void sensor_send_ack(const calib_cmd_t *cmd, calib_err_t err, float value)
 {
-    calib_ack_t ack = { .cmd = *cmd, .value = value, .ok = (err == CALIB_ERR_NONE), .err = err };
+    calib_ack_t ack;
+    calib_ack_init(&ack, cmd);
+    ack.value = value;
+    ack.ok = (err == CALIB_ERR_NONE);
+    ack.err = err;
 
-    ESP_LOGI(TAG, "Calibracion sensor=%d accion=%d punto=%.2f ref=%.2f -> err=%d valor=%.4f",
+    ESP_LOGI(TAG, "Calibracion sensor=%d accion=%d punto=%d ref=%.2f -> err=%d valor=%.4f",
              cmd->sensor, cmd->action, cmd->point, cmd->ref, err, value);
     xQueueSend(calib_ack_queue, &ack, 0);
 }
@@ -372,20 +377,25 @@ static void sensor_process_calib(const calib_cmd_t *cmd)
     calib_err_t err = CALIB_ERR_NONE;
     float value = 0.0f;
 
+    float ph_point = (cmd->point == CALIB_POINT_PH_4) ? 4.0f :
+                     (cmd->point == CALIB_POINT_PH_7) ? 7.0f : 10.0f;
+
     if (cmd->action == CALIB_ACTION_RESET) {
         switch (cmd->sensor) {
-            case CALIB_SENSOR_PH:   cal_set_defaults_ph();   break;
-            case CALIB_SENSOR_TDS:  cal_set_defaults_tds();  break;
-            case CALIB_SENSOR_TURB: cal_set_defaults_turb(); break;
-            default:                err = CALIB_ERR_RANGO;   break;
+            case CALIB_SENSOR_PH:   cal_set_defaults_ph();          break;
+            case CALIB_SENSOR_TDS:  cal_set_defaults_tds();         break;
+            case CALIB_SENSOR_TURB: cal_set_defaults_turb();        break;
+            default:                err = CALIB_ERR_PUNTO_INVALIDO; break;
+        }
+    } else if (cmd->action == CALIB_ACTION_POINT) {
+        switch (cmd->sensor) {
+            case CALIB_SENSOR_PH:   err = cal_point_ph(ph_point, ph_point, &value); break;
+            case CALIB_SENSOR_TDS:  err = cal_point_tds(cmd->ref, &value);          break;
+            case CALIB_SENSOR_TURB: err = cal_point_turb(&value);                   break;
+            default:                err = CALIB_ERR_PUNTO_INVALIDO;                 break;
         }
     } else {
-        switch (cmd->sensor) {
-            case CALIB_SENSOR_PH:   err = cal_point_ph(cmd->point, cmd->ref, &value); break;
-            case CALIB_SENSOR_TDS:  err = cal_point_tds(cmd->ref, &value);            break;
-            case CALIB_SENSOR_TURB: err = cal_point_turb(&value);                     break;
-            default:                err = CALIB_ERR_RANGO;                            break;
-        }
+        err = CALIB_ERR_PUNTO_INVALIDO;
     }
 
     if (err == CALIB_ERR_NONE) {
@@ -473,7 +483,8 @@ static void sensor_state_medir(void)
 {
     working.t_us = esp_timer_get_time();
     working.valid_temp = (ds18b20_handle != NULL) &&
-        (drv_ds18b20_read_temperature(ds18b20_handle, &working.temperatura_c) == ESP_OK);
+        (drv_ds18b20_read_temperature(ds18b20_handle, &working.temp_raw_c) == ESP_OK);
+    working.temperatura_c = working.temp_raw_c;
 
     sensor_acquire_channel(&ch_ph);
     sensor_acquire_channel(&ch_tds);
@@ -507,6 +518,10 @@ static void sensor_state_procesar(void)
     working.valid_ph = ch_ph.ok;
     working.valid_tds = ch_tds.ok;
     working.valid_ntu = ch_turb.ok;
+    working.v_ph = ch_ph.ema.y;
+    working.v_tds = ch_tds.ema.y;
+    working.v_turb = sensor_turb_v_sensor(ch_turb.ema.y);
+    working.tds_saturado = ch_tds.ok && (ch_tds.ema.y > TDS_V_SATURACION);
     if (ch_ph.ok) {
         working.ph = sensor_ph_from_voltage(ch_ph.ema.y, temp_comp_c);
     }

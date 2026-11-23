@@ -46,6 +46,8 @@ QueueHandle_t power_event_display_queue;
 QueueHandle_t calib_cmd_queue;
 QueueHandle_t calib_bat_queue;
 QueueHandle_t calib_ack_queue;
+QueueHandle_t calib_estado_sensor_queue;
+QueueHandle_t calib_estado_bat_queue;
 
 QueueSetHandle_t mqtt_queue_set;
 
@@ -73,23 +75,27 @@ void app_init(void)
         ESP_LOGE(TAG, "ADS1115 no inicializado: sensores analogicos y bateria sin lectura");
     }
 
-    sensor_data_queue = xQueueCreate(1, sizeof(sensor_data_t));
-    power_event_queue = xQueueCreate(1, sizeof(power_event_t));
-    connect_event_queue = xQueueCreate(1, sizeof(connect_event_t));
+    sensor_data_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(sensor_data_t));
+    power_event_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
+    connect_event_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(connect_event_t));
     system_state_event_group = xEventGroupCreate();
 
-    sensor_data_mqtt_queue = xQueueCreate(1, sizeof(sensor_data_t));
-    power_event_mqtt_queue = xQueueCreate(1, sizeof(power_event_t));
-    power_event_display_queue = xQueueCreate(1, sizeof(power_event_t));
+    sensor_data_mqtt_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(sensor_data_t));
+    power_event_mqtt_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
+    power_event_display_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
 
     calib_cmd_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
     calib_bat_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
     calib_ack_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_ack_t));
+    calib_estado_sensor_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(calib_estado_sensor_t));
+    calib_estado_bat_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(calib_estado_bat_t));
 
-    mqtt_queue_set = xQueueCreateSet(1 + 1 + CALIB_QUEUE_LEN);
+    mqtt_queue_set = xQueueCreateSet(MQTT_QUEUE_SET_LEN);
     xQueueAddToSet(sensor_data_mqtt_queue, mqtt_queue_set);
     xQueueAddToSet(power_event_mqtt_queue, mqtt_queue_set);
     xQueueAddToSet(calib_ack_queue, mqtt_queue_set);
+    xQueueAddToSet(calib_estado_sensor_queue, mqtt_queue_set);
+    xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set);
 
     xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
     xTaskCreate(task_sensor, "task_sensor", TASK_SENSOR_STACK, NULL, TASK_SENSOR_PRIO, NULL);
