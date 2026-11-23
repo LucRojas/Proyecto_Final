@@ -1,69 +1,56 @@
 /**
  * @file drv_ads1115.c
- * @brief Implementación del driver del ADC ADS1115 usando drv_i2c (ESP-IDF v5.x).
+ * @brief ADC ADS1115 sobre drv_i2c.
  *
- * Este módulo proporciona funciones básicas para inicializar, configurar
- * y leer valores desde el ADC ADS1115 mediante el bus I2C.
- *
- * @author
- *      Luciano Rojas
- * @date
- *      2025-10
+ * @author Luciano Rojas
+ * @date 2025-10
  */
 
 #include "drv_ads1115.h"
 #include "drv_i2c.h"
 #include "hardware.h"
-#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "esp_log.h"
 
-static const char *TAG = "DRV_ADS1115";
-
-/* A 128 SPS una conversión tarda 7,8 ms (+10 % de tolerancia): se esperan >= 10 ms. */
+/* A 128 SPS la conversión tarda 7,8 ms (+10 % de tolerancia): se esperan al menos 10 ms. */
 #define ADS1115_CONV_WAIT_TICKS   (pdMS_TO_TICKS(10) + 1)
 #define ADS1115_CONV_POLL_RETRIES 5
 
-/* Serializa la secuencia configurar-esperar-leer entre tareas (el MUX es único). */
-static SemaphoreHandle_t s_mutex = NULL;
-static uint32_t s_consecutive_failures = 0; /* lecturas fallidas seguidas, de cualquier tarea */
+static const char *TAG = "DRV_ADS1115";
 
-/**
- * @brief Escribe un valor de 16 bits en un registro del ADS1115.
- */
-static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
+static SemaphoreHandle_t s_mutex;
+static uint32_t s_consecutive_failures;
+
+/* El ADS1115 transmite y recibe los registros con el MSB primero. */
+static esp_err_t ads1115_write_register(uint8_t reg, uint16_t value)
 {
-    uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };  /* MSB primero */
+    uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };
     return drv_i2c_write(HW_I2C_ADDR_ADS1115, data, sizeof(data));
 }
 
-/**
- * @brief Lee un valor de 16 bits desde un registro del ADS1115.
- */
-static esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
+static esp_err_t ads1115_read_register(uint8_t reg, uint16_t *value)
 {
     uint8_t data[2];
     esp_err_t ret = drv_i2c_write_read(HW_I2C_ADDR_ADS1115, reg, data, sizeof(data));
-    if (ret == ESP_OK)
-        *value = ((uint16_t)data[0] << 8) | data[1];  /* el ADS1115 transmite MSB primero */
+    if (ret == ESP_OK) {
+        *value = ((uint16_t)data[0] << 8) | data[1];
+    }
     return ret;
 }
 
-/**
- * @brief Espera el fin de una conversión single-shot (bit OS en 1) con timeout.
- */
-static esp_err_t drv_ads1115_wait_conversion(void)
+static esp_err_t ads1115_wait_conversion(void)
 {
     vTaskDelay(ADS1115_CONV_WAIT_TICKS);
 
     for (int i = 0; i < ADS1115_CONV_POLL_RETRIES; i++) {
-        uint16_t cfg_read = 0;
-        esp_err_t ret = drv_ads1115_read_register(ADS1115_REG_CONFIG, &cfg_read);
+        uint16_t cfg = 0;
+        esp_err_t ret = ads1115_read_register(ADS1115_REG_CONFIG, &cfg);
         if (ret != ESP_OK) {
             return ret;
         }
-        if (cfg_read & ADS1115_OS_SINGLE) {
+        if (cfg & ADS1115_OS_SINGLE) {
             return ESP_OK;
         }
         vTaskDelay(1);
@@ -71,82 +58,62 @@ static esp_err_t drv_ads1115_wait_conversion(void)
     return ESP_ERR_TIMEOUT;
 }
 
-/**
- * @brief Inicializa el ADS1115 con configuración por defecto.
- */
 esp_err_t drv_ads1115_init(void)
 {
-    if (s_mutex == NULL)
-    {
+    if (s_mutex == NULL) {
         s_mutex = xSemaphoreCreateMutex();
-        if (!s_mutex) {
-            ESP_LOGE(TAG, "Error creando semáforo ADS1115");
-            return ESP_FAIL;
+        if (s_mutex == NULL) {
+            return ESP_ERR_NO_MEM;
         }
-        ESP_LOGI(TAG, "Semáforo ADS1115 creado");
     }
 
-    uint16_t config = ADS1115_OS_SINGLE |
-                      ADS1115_MUX_AIN0_GND |
-                      ADS1115_PGA_4_096V |
-                      ADS1115_MODE_SINGLESHOT |
-                      ADS1115_DR_128SPS |
-                      ADS1115_COMP_DISABLE;
+    uint16_t config = ADS1115_OS_SINGLE | ADS1115_MUX_AIN0_GND | ADS1115_PGA_4_096V |
+                      ADS1115_MODE_SINGLESHOT | ADS1115_DR_128SPS | ADS1115_COMP_DISABLE;
 
-    esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
-    if (ret == ESP_OK)
-        ESP_LOGI(TAG, "ADS1115 inicializado (AIN0, ±4.096V, single-shot, 128SPS)");
-    else
+    esp_err_t ret = ads1115_write_register(ADS1115_REG_CONFIG, config);
+    if (ret == ESP_OK) {
+        ESP_LOGI(TAG, "ADS1115 inicializado (AIN0, +-4.096V, single-shot, 128SPS)");
+    } else {
         ESP_LOGE(TAG, "Error inicializando ADS1115: %s", esp_err_to_name(ret));
-
+    }
     return ret;
 }
 
-/**
- * @brief Lee un canal completo (configura, espera conversión y lee) de forma atómica.
- *
- * El mutex se toma durante toda la transacción para que otra tarea no reconfigure
- * el MUX entre el inicio de la conversión y la lectura.
- *
- * @param channel Canal de entrada (0–3)
- * @param pga Configuración de ganancia (ADS1115_PGA_x)
- * @param vref Rango de referencia acorde al PGA (por ejemplo, 4.096)
- * @param raw Valor crudo (ADC)
- * @param voltage Valor convertido en voltaje
- * @return ESP_OK si la lectura fue exitosa.
- */
-esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
-                                   int16_t *raw, float *voltage)
+esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref, int16_t *raw, float *voltage)
 {
-    if (s_mutex == NULL)
+    if (s_mutex == NULL) {
         return ESP_ERR_INVALID_STATE;
+    }
 
     uint16_t mux;
-    switch (channel)
-    {
-        case 0: mux = ADS1115_MUX_AIN0_GND; break;
-        case 1: mux = ADS1115_MUX_AIN1_GND; break;
-        case 2: mux = ADS1115_MUX_AIN2_GND; break;
-        case 3: mux = ADS1115_MUX_AIN3_GND; break;
-        default: return ESP_ERR_INVALID_ARG;
+    switch (channel) {
+        case 0:
+            mux = ADS1115_MUX_AIN0_GND;
+            break;
+        case 1:
+            mux = ADS1115_MUX_AIN1_GND;
+            break;
+        case 2:
+            mux = ADS1115_MUX_AIN2_GND;
+            break;
+        case 3:
+            mux = ADS1115_MUX_AIN3_GND;
+            break;
+        default:
+            return ESP_ERR_INVALID_ARG;
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
 
-    uint16_t config = ADS1115_OS_SINGLE | mux | pga |
-                      ADS1115_MODE_SINGLESHOT |
-                      ADS1115_DR_128SPS |
-                      ADS1115_COMP_DISABLE;
-
-    esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
-
+    uint16_t config =
+        ADS1115_OS_SINGLE | mux | pga | ADS1115_MODE_SINGLESHOT | ADS1115_DR_128SPS | ADS1115_COMP_DISABLE;
+    esp_err_t ret = ads1115_write_register(ADS1115_REG_CONFIG, config);
     if (ret == ESP_OK) {
-        ret = drv_ads1115_wait_conversion();
+        ret = ads1115_wait_conversion();
     }
-
     if (ret == ESP_OK) {
         uint16_t value;
-        ret = drv_ads1115_read_register(ADS1115_REG_CONVERSION, &value);
+        ret = ads1115_read_register(ADS1115_REG_CONVERSION, &value);
         if (ret == ESP_OK) {
             *raw = (int16_t)value;
             *voltage = ((float)(*raw) * vref) / 32768.0f;

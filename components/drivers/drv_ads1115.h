@@ -1,6 +1,6 @@
 /**
  * @file drv_ads1115.h
- * @brief Definiciones y funciones básicas para el ADC ADS1115.
+ * @brief ADC ADS1115 (16 bits, 4 canales) en modo single-shot.
  *
  * @author Luciano Rojas
  * @date 2025-10
@@ -9,81 +9,54 @@
 #ifndef DRV_ADS1115_H
 #define DRV_ADS1115_H
 
-/*******************************************
- *      INCLUDES
- ******************************************/
-#include "esp_err.h"
 #include <stdint.h>
+#include "esp_err.h"
 
-/*******************************************
- *      DEFINICIONES DE REGISTROS
- ******************************************/
-#define ADS1115_REG_CONVERSION   0x00
-#define ADS1115_REG_CONFIG       0x01
-#define ADS1115_REG_LO_THRESH    0x02
-#define ADS1115_REG_HI_THRESH    0x03
+#define ADS1115_REG_CONVERSION 0x00
+#define ADS1115_REG_CONFIG     0x01
+#define ADS1115_REG_LO_THRESH  0x02
+#define ADS1115_REG_HI_THRESH  0x03
 
-/*******************************************
- *      CONFIGURACIÓN DE BITS
- ******************************************/
-// OS: Operational status / start conversion (bit 15)
-#define ADS1115_OS_SINGLE        (1 << 15)
+/* Registro de configuración (hoja de datos, tabla 8) */
+#define ADS1115_OS_SINGLE (1 << 15) /* escritura: inicia conversión; lectura: 1 = terminada */
 
-// MUX: Multiplexor de entrada (bits 14–12)
-#define ADS1115_MUX_AIN0_GND     (0x4000)
-#define ADS1115_MUX_AIN1_GND     (0x5000)
-#define ADS1115_MUX_AIN2_GND     (0x6000)
-#define ADS1115_MUX_AIN3_GND     (0x7000)
+#define ADS1115_MUX_AIN0_GND (0x4000)
+#define ADS1115_MUX_AIN1_GND (0x5000)
+#define ADS1115_MUX_AIN2_GND (0x6000)
+#define ADS1115_MUX_AIN3_GND (0x7000)
 
-// PGA: Ganancia programable (bits 11–9)
-#define ADS1115_PGA_6_144V       (0b000 << 9)
-#define ADS1115_PGA_4_096V       (0b001 << 9)
-#define ADS1115_PGA_2_048V       (0b010 << 9) // default
-#define ADS1115_PGA_1_024V       (0b011 << 9)
-#define ADS1115_PGA_0_512V       (0b100 << 9)
-#define ADS1115_PGA_0_256V       (0b101 << 9)
+#define ADS1115_PGA_6_144V (0b000 << 9)
+#define ADS1115_PGA_4_096V (0b001 << 9)
+#define ADS1115_PGA_2_048V (0b010 << 9)
+#define ADS1115_PGA_1_024V (0b011 << 9)
+#define ADS1115_PGA_0_512V (0b100 << 9)
+#define ADS1115_PGA_0_256V (0b101 << 9)
 
-// MODE: Modo de conversión (bit 8)
-#define ADS1115_MODE_CONTINUOUS  (0 << 8)
-#define ADS1115_MODE_SINGLESHOT  (1 << 8)
+#define ADS1115_MODE_CONTINUOUS (0 << 8)
+#define ADS1115_MODE_SINGLESHOT (1 << 8)
 
-// DR: Frecuencia de muestreo (bits 7–5)
-#define ADS1115_DR_8SPS          (0b000 << 5)
-#define ADS1115_DR_16SPS         (0b001 << 5)
-#define ADS1115_DR_32SPS         (0b010 << 5)
-#define ADS1115_DR_64SPS         (0b011 << 5)
-#define ADS1115_DR_128SPS        (0b100 << 5) // default
-#define ADS1115_DR_250SPS        (0b101 << 5)
-#define ADS1115_DR_475SPS        (0b110 << 5)
-#define ADS1115_DR_860SPS        (0b111 << 5)
+#define ADS1115_DR_8SPS   (0b000 << 5)
+#define ADS1115_DR_16SPS  (0b001 << 5)
+#define ADS1115_DR_32SPS  (0b010 << 5)
+#define ADS1115_DR_64SPS  (0b011 << 5)
+#define ADS1115_DR_128SPS (0b100 << 5)
+#define ADS1115_DR_250SPS (0b101 << 5)
+#define ADS1115_DR_475SPS (0b110 << 5)
+#define ADS1115_DR_860SPS (0b111 << 5)
 
-// Comparator (bits 4–0)
-#define ADS1115_COMP_DISABLE     0x0003
+#define ADS1115_COMP_DISABLE 0x0003
 
-/*******************************************
- *      FUNCIONES
- ******************************************/
-/**
- * @brief Crea el mutex del ADC y escribe la configuración inicial.
- * @return ESP_OK si el ADS1115 respondió.
- */
 esp_err_t drv_ads1115_init(void);
 
 /**
- * @brief Lee un canal completo (configura, espera conversión y lee) de forma atómica.
- * @param channel Canal de entrada (0–3)
- * @param pga Configuración de ganancia (ADS1115_PGA_x)
- * @param vref Rango de referencia acorde al PGA (por ejemplo, 4.096)
- * @param raw Valor crudo (ADC)
- * @param voltage Valor convertido en voltaje
- * @return ESP_OK si la lectura fue exitosa.
+ * @brief Configura el canal, espera la conversión y lee, sin que otra tarea pueda cambiar
+ *        el MUX en el medio.
+ * @param vref Fondo de escala del PGA elegido (por ejemplo 4.096 con ADS1115_PGA_4_096V).
  */
-esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
-                                   int16_t *raw, float *voltage);
+esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref, int16_t *raw, float *voltage);
 
 /**
- * @brief Lecturas fallidas consecutivas (de cualquier tarea); vuelve a 0 con la primera exitosa.
- *        Lo usa el supervisor para distinguir un error aislado del bus de un ADC sin respuesta.
+ * @brief Lecturas fallidas seguidas, de cualquier tarea. Vuelve a 0 con la primera exitosa.
  */
 uint32_t drv_ads1115_consecutive_failures(void);
 

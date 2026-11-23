@@ -1,9 +1,9 @@
 /**
  * @file srv_portal.c
- * @brief Implementación del portal web de aprovisionamiento.
+ * @brief Portal web de aprovisionamiento.
  *
  * @author Luciano Rojas
- * @date 2026-08-01
+ * @date 2026-08
  */
 
 #include "srv_portal.h"
@@ -21,14 +21,14 @@
 
 static const char *TAG = "SRV_PORTAL";
 
-#define PORTAL_URLENC_FACTOR  3    /* un carácter codificado como %XX ocupa 3 */
-#define PORTAL_GUARDAR_MAX    384  /* cuerpo máximo de POST /save */
-#define PORTAL_REINICIO_MS    2000 /* margen para que el celular reciba la confirmación */
+#define PORTAL_URLENC_FACTOR 3    /* un carácter codificado como %XX ocupa 3 */
+#define PORTAL_GUARDAR_MAX   384  /* cuerpo máximo de POST /save */
+#define PORTAL_REINICIO_MS   2000 /* margen para que el celular reciba la confirmación */
 
 extern const uint8_t portal_html_start[] asm("_binary_srv_portal_html_start");
-extern const uint8_t portal_html_end[]   asm("_binary_srv_portal_html_end");
+extern const uint8_t portal_html_end[] asm("_binary_srv_portal_html_end");
 extern const uint8_t guardado_html_start[] asm("_binary_srv_portal_guardado_html_start");
-extern const uint8_t guardado_html_end[]   asm("_binary_srv_portal_guardado_html_end");
+extern const uint8_t guardado_html_end[] asm("_binary_srv_portal_guardado_html_end");
 
 static httpd_handle_t s_servidor = NULL;
 static char s_url[32];
@@ -40,9 +40,8 @@ static esp_err_t portal_pagina_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-/**
- * @brief Decodifica application/x-www-form-urlencoded en el lugar ('+' y %XX).
- */
+/* application/x-www-form-urlencoded: '+' es espacio y %XX un byte. httpd_query_key_value no lo
+ * decodifica. Se puede usar con dst == src. */
 static void portal_url_decodificar(char *dst, const char *src)
 {
     while (*src) {
@@ -179,8 +178,8 @@ static esp_err_t portal_escaneo_handler(httpd_req_t *req)
         snprintf(bloque, sizeof(bloque), "%s{\"ssid\":\"", i ? "," : "");
         portal_json_escapar(bloque, sizeof(bloque), aps[i].ssid);
         size_t pos = strlen(bloque);
-        snprintf(&bloque[pos], sizeof(bloque) - pos, "\",\"rssi\":%d,\"secure\":%s}",
-                 aps[i].rssi, aps[i].segura ? "true" : "false");
+        snprintf(&bloque[pos], sizeof(bloque) - pos, "\",\"rssi\":%d,\"secure\":%s}", aps[i].rssi,
+                 aps[i].segura ? "true" : "false");
         httpd_resp_sendstr_chunk(req, bloque);
     }
 
@@ -269,10 +268,10 @@ esp_err_t srv_portal_iniciar(uint32_t ip)
     }
 
     const httpd_uri_t rutas[] = {
-        { .uri = "/",       .method = HTTP_GET,  .handler = portal_pagina_handler },
-        { .uri = "/save",   .method = HTTP_POST, .handler = portal_guardar_handler },
-        { .uri = "/scan",   .method = HTTP_GET,  .handler = portal_escaneo_handler },
-        { .uri = "/saved",  .method = HTTP_GET,  .handler = portal_guardadas_handler },
+        { .uri = "/", .method = HTTP_GET, .handler = portal_pagina_handler },
+        { .uri = "/save", .method = HTTP_POST, .handler = portal_guardar_handler },
+        { .uri = "/scan", .method = HTTP_GET, .handler = portal_escaneo_handler },
+        { .uri = "/saved", .method = HTTP_GET, .handler = portal_guardadas_handler },
         { .uri = "/forget", .method = HTTP_POST, .handler = portal_olvidar_handler },
     };
     for (size_t i = 0; i < sizeof(rutas) / sizeof(rutas[0]); i++) {

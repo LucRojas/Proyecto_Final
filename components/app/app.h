@@ -1,41 +1,18 @@
 /**
  * @file app.h
- * @brief Constructor de la aplicación: crea recursos compartidos y tasks.
+ * @brief Arranque de la aplicación.
+ *
+ * @author Luciano Rojas
+ * @date 2026-05
  */
 
 #ifndef APP_H
 #define APP_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* =========================
- *          INCLUDES
- * ========================= */
-
-#include <stdint.h>
-#include <stdbool.h>
-
-/* =========================
- *         FUNCIONES
- * ========================= */
-
 /**
- * @brief Inicializa toda la aplicación
- *
- * Responsabilidades:
- * - Crear mutex
- * - Crear queues
- * - Crear event groups
- * - Inicializar drivers
- * - Inicializar módulos
- * - Crear tasks
+ * @brief Inicializa la NVS y los drivers, crea las colas, los sets y el event group, y lanza
+ *        las tareas.
  */
 void app_iniciar(void);
 
-#ifdef __cplusplus
-}
-#endif
-
-#endif // APP_H
+#endif /* APP_H */

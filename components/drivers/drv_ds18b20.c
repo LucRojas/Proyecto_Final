@@ -1,21 +1,26 @@
 /**
  * @file drv_ds18b20.c
- * @brief Implementación del driver DS18B20
+ * @brief Sensor de temperatura DS18B20.
+ *
+ * @author Luciano Rojas
+ * @date 2025-10
  */
 
 #include "drv_ds18b20.h"
 #include "ds18b20.h"
 #include "onewire_bus.h"
 #include "onewire_device.h"
-#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_log.h"
+
 #include <stdlib.h>
 
-static const char *TAG = "DRV_DS18B20";
+/* Tiempo de conversión por resolución (9 a 12 bits), con margen sobre los 93,75/187,5/375/750 ms
+ * de la hoja de datos. Índice = resolución - 9. */
+static const uint32_t DS18B20_CONVERSION_DELAY_MS[] = { 100, 200, 400, 800 };
 
-/* Tiempo de conversión por resolución (9-12 bits), índice = resolución - 9. */
-static const uint32_t DRV_DS18B20_CONVERSION_DELAY_MS[] = {100, 200, 400, 800};
+static const char *TAG = "DRV_DS18B20";
 
 typedef struct {
     onewire_bus_handle_t bus_handle;
@@ -69,12 +74,12 @@ esp_err_t drv_ds18b20_init(const drv_ds18b20_config_t *config, drv_ds18b20_handl
         return ret;
     }
 
-    /* Se usa el primer DS18B20 del bus; si hay más de uno se avisa y se ignoran. */
     uint8_t found = 0;
     onewire_device_t dev;
     while (onewire_device_iter_get_next(iter, &dev) != ESP_ERR_NOT_FOUND) {
         ds18b20_config_t ds_cfg = {};
-        if (found == 0 && ds18b20_new_device_from_enumeration(&dev, &ds_cfg, &sensor->device_handle) == ESP_OK) {
+        if (found == 0 &&
+            ds18b20_new_device_from_enumeration(&dev, &ds_cfg, &sensor->device_handle) == ESP_OK) {
             ESP_LOGI(TAG, "DS18B20 encontrado - ROM: %016llX", dev.address);
             found = 1;
         } else if (found > 0) {
@@ -118,7 +123,7 @@ esp_err_t drv_ds18b20_read_temperature(drv_ds18b20_handle_t handle, float *tempe
         return ret;
     }
 
-    vTaskDelay(pdMS_TO_TICKS(DRV_DS18B20_CONVERSION_DELAY_MS[sensor->resolution - 9]));
+    vTaskDelay(pdMS_TO_TICKS(DS18B20_CONVERSION_DELAY_MS[sensor->resolution - 9]));
 
     ret = ds18b20_get_temperature(sensor->device_handle, temperature);
     if (ret != ESP_OK) {

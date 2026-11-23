@@ -1,9 +1,6 @@
 /**
  * @file drv_power.h
- * @brief Driver de alimentación: detección de fuente externa, control del cargador
- *        y modo de bajo consumo del ESP32.
- *
- * Pines VCC_DET y CHRG_EN: ver hardware.h.
+ * @brief Detección de fuente externa (VCC_DET), control del cargador (CHRG_EN) y bajo consumo.
  *
  * @author Luciano Rojas
  * @date 2026-11
@@ -15,61 +12,42 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/**
- * @brief Callback de cambio de VCC_DET. Se ejecuta en contexto de interrupción.
- */
+/* Se ejecuta en contexto de interrupción. */
 typedef void (*drv_power_vcc_cb_t)(void);
 
 /**
- * @brief Configura VCC_DET (entrada) y CHRG_EN (salida, inicializada según VCC_DET).
- *        No habilita el bajo consumo ni la interrupción.
+ * @brief Configura VCC_DET como entrada y CHRG_EN como salida, ya en el nivel que corresponde.
  */
 esp_err_t drv_power_init(void);
 
 /**
- * @brief Nivel actual de VCC_DET.
- * @return true si hay alimentación externa.
+ * @return true si hay fuente externa.
  */
 bool drv_power_vcc_present(void);
 
-/**
- * @brief Habilita o deshabilita el cargador (CHRG_EN).
- */
 void drv_power_charger_enable(bool enable);
 
 /**
- * @brief Instala la interrupción de VCC_DET y la habilita como fuente de despertar
- *        del light-sleep. La interrupción es por nivel y se dispara una sola vez:
- *        luego de atenderla se debe llamar a drv_power_vcc_irq_arm(). La ISR deja
- *        CHRG_EN en bajo antes de invocar el callback.
+ * @brief Instala la interrupción de VCC_DET, que también despierta del light-sleep.
+ *
+ * Es por nivel y se dispara una sola vez: la ISR la deshabilita, pone CHRG_EN en bajo y llama
+ * a cb. Después del antirrebote hay que volver a armarla con drv_power_vcc_irq_arm().
  */
 esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb);
 
 /**
- * @brief Arma la interrupción de VCC_DET para el nivel opuesto al indicado.
- * @param present Estado actual de la alimentación externa.
+ * @brief Arma la interrupción para el nivel opuesto al actual.
  */
 void drv_power_vcc_irq_arm(bool present);
 
 /**
- * @brief Deshabilita la interrupción y el despertar por VCC_DET (llamar desde la tarea
- *        luego del callback, antes de esperar el antirrebote).
+ * @brief Deshabilita la interrupción y el despertar por VCC_DET mientras dura el antirrebote.
  */
 void drv_power_vcc_irq_disarm(void);
 
 /**
- * @brief Configura la gestión de energía del ESP32.
- * @param enable true: light-sleep automático y escalado de frecuencia;
- *               false: CPU a frecuencia máxima sin light-sleep.
+ * @brief true: light-sleep automático y escalado de frecuencia. false: CPU al máximo.
  */
 esp_err_t drv_power_set_low_power(bool enable);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* DRV_POWER_H */

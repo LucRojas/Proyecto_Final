@@ -1,6 +1,9 @@
 /**
  * @file msg_calib.h
- * @brief Mensajes de calibración: comandos, respuestas (acks) y estado de las constantes.
+ * @brief Calibración: comandos, respuestas y estado de las constantes.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #ifndef MSG_CALIB_H
@@ -10,13 +13,6 @@
 #include <stdint.h>
 #include <math.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/**
- * @brief Sensor destino de un comando de calibración.
- */
 typedef enum {
     CALIB_SENSOR_TEMP = 0,
     CALIB_SENSOR_PH,
@@ -33,9 +29,7 @@ typedef enum {
     CALIB_ACCION_CANCELAR,
 } calib_accion_t;
 
-/**
- * @brief Punto de calibración. También se usa como bit en las máscaras de puntos (CALIB_PUNTO_BIT).
- */
+/* También se usa como número de bit en las máscaras de puntos (CALIB_PUNTO_BIT). */
 typedef enum {
     CALIB_PUNTO_NINGUNO = 0,
     CALIB_PUNTO_TEMP_BAJO,
@@ -68,12 +62,8 @@ typedef enum {
     CALIB_ERR_NVS,             /* no se pudo persistir */
 } calib_error_t;
 
-/**
- * @brief Comando de calibración (desde MQTT o, a futuro, un botón).
- *
- * ref: temperatura (punto alto) -> lectura del termómetro (°C); TDS -> EC del patrón a 25 °C (uS/cm);
- *      batería -> tensión medida en BAT+ (V); resto -> sin uso.
- */
+/* ref: temp (punto alto) = lectura del termómetro (°C); tds = EC del patrón a 25 °C (uS/cm);
+ *      bat = tensión aplicada en BAT+ (V); el resto no la usa. */
 typedef struct {
     calib_sensor_t sensor;
     calib_accion_t accion;
@@ -83,16 +73,12 @@ typedef struct {
 
 #define CALIB_ACK_AUX_N 3
 
-/**
- * @brief Respuesta a un comando de calibración: intermedia (esperando) o final.
- *
- * Los campos en NAN no se publican. value y aux según el sensor:
- *   temp: value = T_raw (bajo) o ganancia (alto);  aux = {offset_c}
- *   ph:   value = V del punto;                     aux = {tension_ph7_v, pct_acida, pct_basica}
- *   tds:  value = K;                               aux = {v}
- *   turb: value = V_limpia (salida del módulo)
- *   bat:  value = factor k;                        aux = {v_medida}
- */
+/* Respuesta intermedia (esperando) o final. Los campos en NAN no se publican.
+ *   temp: valor = T cruda (bajo) o ganancia (alto)  aux = { offset_c }
+ *   ph:   valor = V del punto                       aux = { tension_ph7_v, pct_acida, pct_basica }
+ *   tds:  valor = K                                 aux = { v }
+ *   turb: valor = V con agua limpia (salida del módulo)
+ *   bat:  valor = factor k                          aux = { v_medida } */
 typedef struct {
     calib_comando_t cmd;
     bool esperando;
@@ -102,7 +88,7 @@ typedef struct {
     float aux[CALIB_ACK_AUX_N];
     float temp;
     bool hay_faltan;
-    uint8_t faltan; /* pH: máscara CALIB_PUNTO_BIT de los puntos que faltan */
+    uint8_t faltan; /* pH: máscara CALIB_PUNTO_BIT */
 } calib_ack_t;
 
 static inline void calib_ack_init(calib_ack_t *a, const calib_comando_t *cmd)
@@ -113,11 +99,13 @@ static inline void calib_ack_init(calib_ack_t *a, const calib_comando_t *cmd)
     }
 }
 
-/**
- * @brief Estado de calibración de los sensores de task_sensor (para calibracion/estado).
- */
+/* Constantes vigentes y sesión abierta de task_sensor (tópico calibracion/estado). */
 typedef struct {
-    struct { bool calibrado; float ganancia; float offset_c; } temp;
+    struct {
+        bool calibrado;
+        float ganancia;
+        float offset_c;
+    } temp;
     struct {
         bool calibrado;
         float tension_ph7_v;
@@ -126,25 +114,24 @@ typedef struct {
         float pct_acida;
         float pct_basica;
     } ph;
-    struct { bool calibrado; float constante_k; } tds;
-    struct { bool calibrado; float tension_agua_limpia_v; } turb;
+    struct {
+        bool calibrado;
+        float constante_k;
+    } tds;
+    struct {
+        bool calibrado;
+        float tension_agua_limpia_v;
+    } turb;
     struct {
         bool abierta;
         calib_sensor_t sensor;
-        uint8_t puntos; /* máscara CALIB_PUNTO_BIT de los puntos tomados */
+        uint8_t puntos; /* máscara CALIB_PUNTO_BIT */
     } sesion;
 } calib_estado_sensor_t;
 
-/**
- * @brief Estado de calibración de la batería (task_alim).
- */
 typedef struct {
     bool calibrado;
     float factor_k;
 } calib_estado_bat_t;
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* MSG_CALIB_H */

@@ -1,6 +1,6 @@
 /**
  * @file srv_hora.c
- * @brief Implementación de la hora del sistema por SNTP.
+ * @brief Hora Unix por SNTP.
  *
  * @author Luciano Rojas
  * @date 2026-11
@@ -16,8 +16,8 @@
 
 static const char *TAG = "SRV_HORA";
 
-#define HORA_SERVIDOR_SNTP   "pool.ntp.org"
-#define HORA_EPOCH_MINIMA_S  1700000000 /* anterior a nov-2023: el RTC no está sincronizado */
+#define HORA_SERVIDOR_SNTP  "pool.ntp.org"
+#define HORA_EPOCH_MINIMA_S 1700000000 /* anterior a nov-2023: el RTC no está sincronizado */
 
 static bool s_iniciado;
 

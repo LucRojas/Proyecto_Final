@@ -1,6 +1,6 @@
 /**
  * @file drv_power.c
- * @brief Implementación del driver de alimentación.
+ * @brief Fuente externa, cargador y bajo consumo.
  *
  * @author Luciano Rojas
  * @date 2026-11
@@ -24,10 +24,10 @@ static drv_power_vcc_cb_t s_vcc_cb;
 static void vcc_isr(void *arg)
 {
     (void)arg;
-    /* Nivel: se deshabilita para que no se vuelva a disparar mientras el nivel persiste. */
+    /* Por nivel: se deshabilita para que no se vuelva a disparar mientras el nivel persiste. */
     gpio_intr_disable(HW_GPIO_VCC_DET);
-    /* Falla segura: ante cualquier cambio de fuente el cargador se apaga de inmediato (a batería
-     * CHRG_EN en alto levanta el gate de Q2); la tarea lo rehabilita tras el antirrebote. */
+    /* Falla segura: a batería, CHRG_EN en alto levanta el gate de Q2. La tarea lo rehabilita
+     * después del antirrebote si hay fuente. */
     gpio_set_level(HW_GPIO_CHRG_EN, 0);
     if (s_vcc_cb != NULL) {
         s_vcc_cb();
@@ -63,8 +63,8 @@ esp_err_t drv_power_init(void)
         return ret;
     }
 
-    ESP_LOGI(TAG, "VCC_DET=GPIO%d (%s), CHRG_EN=GPIO%d", HW_GPIO_VCC_DET,
-             present ? "externa" : "bateria", HW_GPIO_CHRG_EN);
+    ESP_LOGI(TAG, "VCC_DET=GPIO%d (%s), CHRG_EN=GPIO%d", HW_GPIO_VCC_DET, present ? "externa" : "bateria",
+             HW_GPIO_CHRG_EN);
     return ESP_OK;
 }
 

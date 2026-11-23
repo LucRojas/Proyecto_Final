@@ -1,47 +1,28 @@
 /**
  * @file srv_dns.h
- * @brief Servidor DNS mínimo para el portal cautivo de aprovisionamiento.
+ * @brief DNS del portal cautivo: responde a toda consulta tipo A con la IP del AP.
  *
- * Responde a toda consulta tipo A con la IP del Access Point, de modo que
- * el sistema operativo del celular detecte el portal cautivo y lo abra solo.
+ * Es lo que hace que el celular detecte el portal y lo abra solo.
  *
  * @author Luciano Rojas
- * @date 2026-11-09
+ * @date 2026-11
  */
 
 #ifndef SRV_DNS_H
 #define SRV_DNS_H
 
-// --------------------------------------------------------------------------
-// Includes
-// --------------------------------------------------------------------------
 #include <stdint.h>
 #include "esp_err.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// --------------------------------------------------------------------------
-// Funciones
-// --------------------------------------------------------------------------
 /**
- * @brief Inicia la tarea del servidor DNS en el puerto UDP 53.
- *
- * @param ip IP (en orden de red) con la que se responde a toda consulta.
- * @return ESP_OK si la tarea se creó, ESP_ERR_INVALID_STATE si ya estaba activa.
+ * @param ip IP del AP en orden de red.
+ * @return ESP_ERR_INVALID_STATE si ya estaba activo.
  */
 esp_err_t srv_dns_iniciar(uint32_t ip);
 
 /**
- * @brief Detiene la tarea del servidor DNS y libera el puerto.
- *
- * Bloquea hasta ~0,2 s mientras la tarea termina su espera de recepción.
+ * @brief Bloquea hasta ~0,2 s mientras la tarea termina su espera de recepción.
  */
 void srv_dns_detener(void);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* SRV_DNS_H */

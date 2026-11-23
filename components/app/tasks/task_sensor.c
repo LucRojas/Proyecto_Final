@@ -1,13 +1,13 @@
 /**
  * @file task_sensor.c
- * @brief Tarea de adquisición, acondicionamiento y publicación de mediciones de sensores.
+ * @brief Tarea de adquisición: temperatura, pH, TDS y turbidez.
  *
- * Por canal analógico: ráfaga de muestras -> media recortada -> pasabajos de primer orden
- * (en tensión) -> conversión a unidad física con compensación por temperatura (sensor_conv).
- * La calibración (sensor_cal) se alimenta con la lectura filtrada de cada ciclo.
+ * Cada canal analógico: ráfaga de muestras -> media recortada -> pasabajos de primer orden
+ * -> conversión con compensación por temperatura. Mide cada 2 s también a batería: el consumo
+ * lo dominan los periféricos, no la cadencia.
  *
- * Mide cada 2 s con cualquier fuente: el consumo lo dominan los periféricos, no la
- * cadencia de medición.
+ * @author Luciano Rojas
+ * @date 2026-07
  */
 
 #include "task_sensor.h"
@@ -20,9 +20,9 @@
 #include "task_sistema.h"
 #include "drv_ads1115.h"
 #include "drv_ds18b20.h"
-#include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
+#include "esp_log.h"
 
 #include <math.h>
 
@@ -34,7 +34,7 @@
 #define SENSOR_MUESTRAS 10
 #define SENSOR_RECORTE  2
 
-/* Pasabajos de primer orden: alpha = 1 - exp(-T/tau), con T = SENSOR_PERIODO_MS */
+/* Constantes de tiempo de los pasabajos (fc = 1 / (2 pi tau)): 10,7 s -> 15 mHz, 7 s -> 23 mHz */
 #define SENSOR_TAU_PH_S   10.7f
 #define SENSOR_TAU_TDS_S  10.7f
 #define SENSOR_TAU_TURB_S 7.0f
@@ -50,9 +50,6 @@ typedef enum {
     SENSOR_PUBLICAR,
 } sensor_estado_t;
 
-/**
- * @brief Canal analógico: tensión cruda del ciclo y su salida filtrada.
- */
 typedef struct {
     uint8_t canal;
     float v_cruda;
@@ -63,24 +60,18 @@ typedef struct {
 static sensor_estado_t s_estado;
 static msg_sensor_t s_medicion;
 static drv_ds18b20_handle_t s_ds18b20;
-static uint8_t s_ds18b20_fallas; /* lecturas fallidas seguidas */
+static uint8_t s_ds18b20_fallas; /* seguidas */
 static TickType_t s_ultimo_despertar;
 
-static sensor_canal_t s_canal_ph   = { .canal = HW_ADC_CH_PH };
-static sensor_canal_t s_canal_tds  = { .canal = HW_ADC_CH_TDS };
+static sensor_canal_t s_canal_ph = { .canal = HW_ADC_CH_PH };
+static sensor_canal_t s_canal_tds = { .canal = HW_ADC_CH_TDS };
 static sensor_canal_t s_canal_turb = { .canal = HW_ADC_CH_TURBIDITY };
 
-/**
- * @brief Tensión en la salida del módulo de turbidez a partir de la del ADC (divisor de la placa).
- */
+/* El divisor es de la placa, no del sensor: por eso se aplica acá y no en sensor_conv. */
 static float sensor_turb_v_modulo(float v_ain)
 {
     return v_ain * HW_DIVIDER_TURBIDITY;
 }
-
-/*******************************************
- *      ADQUISICIÓN
- ******************************************/
 
 static void sensor_adquirir_canal(sensor_canal_t *canal)
 {
@@ -89,8 +80,8 @@ static void sensor_adquirir_canal(sensor_canal_t *canal)
     canal->ok = true;
     for (int i = 0; i < SENSOR_MUESTRAS; i++) {
         int16_t crudo = 0;
-        if (drv_ads1115_read_channel(canal->canal, SENSOR_ADC_PGA, SENSOR_ADC_VREF,
-                                     &crudo, &muestras[i]) != ESP_OK) {
+        if (drv_ads1115_read_channel(canal->canal, SENSOR_ADC_PGA, SENSOR_ADC_VREF, &crudo, &muestras[i]) !=
+            ESP_OK) {
             canal->ok = false;
             return;
         }
@@ -125,8 +116,8 @@ static void sensor_iniciar(void)
     s_canal_turb.filtro.alfa = sensor_alfa_pasabajos(SENSOR_TAU_TURB_S);
     s_ultimo_despertar = xTaskGetTickCount();
 
-    /* Watchdog: si un ciclo no termina en CONFIG_ESP_TASK_WDT_TIMEOUT_S (p. ej. bus I2C
-     * trabado) el equipo se reinicia. */
+    /* Si un ciclo no termina en CONFIG_ESP_TASK_WDT_TIMEOUT_S (bus I2C trabado, por ejemplo)
+     * el equipo se reinicia. */
     if (esp_task_wdt_add(NULL) != ESP_OK) {
         ESP_LOGE(TAG, "No se pudo registrar la tarea en el watchdog");
     }
@@ -142,18 +133,20 @@ static void sensor_estado_esperar(void)
 static void sensor_estado_medir(void)
 {
     s_medicion.t_us = esp_timer_get_time();
-    s_medicion.valida_temp = (s_ds18b20 != NULL) &&
-        (drv_ds18b20_read_temperature(s_ds18b20, &s_medicion.temp_cruda_c) == ESP_OK);
+    s_medicion.valida_temp =
+        (s_ds18b20 != NULL) && (drv_ds18b20_read_temperature(s_ds18b20, &s_medicion.temp_cruda_c) == ESP_OK);
     if (s_medicion.valida_temp) {
         const cal_temp_t *cal = sensor_cal_temp();
-        s_medicion.temperatura_c = sensor_conv_temperatura(s_medicion.temp_cruda_c, cal->ganancia, cal->offset_c);
+        s_medicion.temperatura_c =
+            sensor_conv_temperatura(s_medicion.temp_cruda_c, cal->ganancia, cal->offset_c);
     }
 
     sensor_adquirir_canal(&s_canal_ph);
     sensor_adquirir_canal(&s_canal_tds);
     sensor_adquirir_canal(&s_canal_turb);
 
-    s_ds18b20_fallas = s_medicion.valida_temp ? 0 : (s_ds18b20_fallas < UINT8_MAX ? s_ds18b20_fallas + 1 : s_ds18b20_fallas);
+    s_ds18b20_fallas =
+        s_medicion.valida_temp ? 0 : (s_ds18b20_fallas < UINT8_MAX ? s_ds18b20_fallas + 1 : s_ds18b20_fallas);
     sistema_estado_hw(SALUD_BIT_FALLA_DS18B20, s_ds18b20_fallas >= SALUD_FALLAS_UMBRAL);
     sistema_estado_hw(SALUD_BIT_FALLA_ADC, drv_ads1115_consecutive_failures() >= SALUD_FALLAS_UMBRAL);
 
@@ -178,10 +171,15 @@ static void sensor_estado_procesar(void)
     float temp_comp_c = s_medicion.valida_temp ? s_medicion.temperatura_c : SENSOR_TEMP_REF_C;
 
     sensor_cal_lectura_t lectura = {
-        .temp_ok = s_medicion.valida_temp, .temp_cruda_c = s_medicion.temp_cruda_c, .temp_c = s_medicion.temperatura_c,
-        .ph_ok = s_canal_ph.ok, .v_ph = s_canal_ph.filtro.y,
-        .tds_ok = s_canal_tds.ok, .v_tds = s_canal_tds.filtro.y,
-        .turb_ok = s_canal_turb.ok, .v_turb = sensor_turb_v_modulo(s_canal_turb.filtro.y),
+        .temp_ok = s_medicion.valida_temp,
+        .temp_cruda_c = s_medicion.temp_cruda_c,
+        .temp_c = s_medicion.temperatura_c,
+        .ph_ok = s_canal_ph.ok,
+        .v_ph = s_canal_ph.filtro.y,
+        .tds_ok = s_canal_tds.ok,
+        .v_tds = s_canal_tds.filtro.y,
+        .turb_ok = s_canal_turb.ok,
+        .v_turb = sensor_turb_v_modulo(s_canal_turb.filtro.y),
     };
     sensor_cal_ciclo(&lectura);
 
@@ -195,19 +193,22 @@ static void sensor_estado_procesar(void)
     if (s_canal_ph.ok) {
         const cal_ph_t *cal = sensor_cal_ph();
         s_medicion.ph = sensor_conv_ph(s_canal_ph.filtro.y, temp_comp_c, cal->tension_ph7_v,
-                                    cal->pendiente_acida_v_ph, cal->pendiente_basica_v_ph);
+                                       cal->pendiente_acida_v_ph, cal->pendiente_basica_v_ph);
     }
     if (s_canal_tds.ok) {
-        s_medicion.tds_ppm = sensor_conv_tds(s_canal_tds.filtro.y, temp_comp_c, sensor_cal_tds()->constante_k);
+        s_medicion.tds_ppm =
+            sensor_conv_tds(s_canal_tds.filtro.y, temp_comp_c, sensor_cal_tds()->constante_k);
     }
     if (s_canal_turb.ok) {
-        s_medicion.turbidez_ntu = sensor_conv_ntu(s_medicion.v_turb, sensor_cal_turb()->tension_agua_limpia_v);
+        s_medicion.turbidez_ntu =
+            sensor_conv_ntu(s_medicion.v_turb, sensor_cal_turb()->tension_agua_limpia_v);
     }
-    s_medicion.valida = s_medicion.valida_temp && s_medicion.valida_ph && s_medicion.valida_tds && s_medicion.valida_ntu;
+    s_medicion.valida =
+        s_medicion.valida_temp && s_medicion.valida_ph && s_medicion.valida_tds && s_medicion.valida_ntu;
 
     if (!s_medicion.valida) {
-        ESP_LOGW(TAG, "Fallo de lectura: temp=%d ph=%d tds=%d ntu=%d",
-                 s_medicion.valida_temp, s_medicion.valida_ph, s_medicion.valida_tds, s_medicion.valida_ntu);
+        ESP_LOGW(TAG, "Fallo de lectura: temp=%d ph=%d tds=%d ntu=%d", s_medicion.valida_temp,
+                 s_medicion.valida_ph, s_medicion.valida_tds, s_medicion.valida_ntu);
     }
     s_estado = SENSOR_PUBLICAR;
 }
@@ -215,9 +216,10 @@ static void sensor_estado_procesar(void)
 static void sensor_estado_publicar(void)
 {
     ESP_LOGI(TAG, "V crudo/filtrado | pH: %.4f/%.4f | TDS: %.4f/%.4f | Turb(AIN): %.4f/%.4f",
-             s_canal_ph.v_cruda, s_canal_ph.filtro.y, s_canal_tds.v_cruda, s_canal_tds.filtro.y, s_canal_turb.v_cruda, s_canal_turb.filtro.y);
-    ESP_LOGI(TAG, "Temp: %.2f C | pH: %.2f | TDS: %.0f ppm | Turbidez: %.0f NTU",
-             s_medicion.temperatura_c, s_medicion.ph, s_medicion.tds_ppm, s_medicion.turbidez_ntu);
+             s_canal_ph.v_cruda, s_canal_ph.filtro.y, s_canal_tds.v_cruda, s_canal_tds.filtro.y,
+             s_canal_turb.v_cruda, s_canal_turb.filtro.y);
+    ESP_LOGI(TAG, "Temp: %.2f C | pH: %.2f | TDS: %.0f ppm | Turbidez: %.0f NTU", s_medicion.temperatura_c,
+             s_medicion.ph, s_medicion.tds_ppm, s_medicion.turbidez_ntu);
 
     xQueueOverwrite(g_queue_sensor_display, &s_medicion);
     if (g_queue_sensor_mqtt != NULL) {

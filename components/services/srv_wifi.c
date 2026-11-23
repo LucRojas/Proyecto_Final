@@ -1,16 +1,16 @@
 /**
  * @file srv_wifi.c
- * @brief Implementación de la conectividad WiFi: selección de red, reconexión y paso a AP.
+ * @brief WiFi: selección de red, reconexión y paso a AP.
  *
- * Todo transcurre en el handler de eventos de WiFi/IP (event loop por defecto):
- *   STA_START -> escaneo -> candidatas (guardadas visibles por RSSI, luego el resto)
- *   STA_DISCONNECTED -> reintentos por red -> siguiente candidata -> AP
- *   GOT_IP -> la red pasa a ser la primera de la lista
- * Desde el AP, un timer de 60 s escanea (sin clientes conectados) y vuelve a STA si ve
- * una red guardada.
+ * Todo corre en el handler de eventos de WiFi/IP:
+ *   STA_START        -> escaneo -> candidatas (guardadas visibles por RSSI, después el resto)
+ *   STA_DISCONNECTED -> reintentos -> siguiente candidata -> AP
+ *   GOT_IP           -> la red pasa a ser la primera de la lista
+ * Desde el AP, un timer de 60 s escanea (si no hay nadie conectado al portal) y vuelve a STA
+ * si ve una red guardada.
  *
  * @author Luciano Rojas
- * @date 2026-08-01
+ * @date 2026-08
  */
 
 #include "srv_wifi.h"
@@ -34,9 +34,9 @@ static const char *TAG = "SRV_WIFI";
 #define WIFI_AP_RETORNO_PERIODO_US   (60LL * 1000 * 1000)
 #define WIFI_AP_MAX_CLIENTES         4
 #define WIFI_ESCANEO_MAX_REGISTROS   32
-#define WIFI_ESCANEO_CANAL_MAX_MS    80   /* permanencia por canal (escaneo activo) */
-#define WIFI_ESCANEO_CANAL_PROPIO_MS 100  /* vuelta al canal propio entre canales (AP activo) */
-#define WIFI_INTERVALO_ESCUCHA       3    /* beacons entre escuchas en modem-sleep máximo */
+#define WIFI_ESCANEO_CANAL_MAX_MS    80  /* permanencia por canal (escaneo activo) */
+#define WIFI_ESCANEO_CANAL_PROPIO_MS 100 /* vuelta al canal propio entre canales (AP activo) */
+#define WIFI_INTERVALO_ESCUCHA       3   /* beacons entre escuchas en modem-sleep máximo */
 
 static volatile srv_wifi_estado_t s_estado = SRV_WIFI_DESCONECTADO;
 static srv_wifi_cb_t s_al_cambiar = NULL;
@@ -63,9 +63,7 @@ static uint8_t s_cand_visibles = 0; /* las primeras s_cand_visibles aparecieron 
 static void wifi_iniciar_ap(void);
 static void wifi_iniciar_sta(void);
 
-/**
- * @brief Único punto de escritura del estado: avisa al suscriptor si cambió.
- */
+/* Único lugar donde se escribe s_estado, para que ningún cambio quede sin avisar. */
 static void wifi_cambiar_estado(srv_wifi_estado_t nuevo)
 {
     if (nuevo == s_estado) {
@@ -103,9 +101,7 @@ static int wifi_cmp_rssi(const void *a, const void *b)
     return ((const wifi_ap_record_t *)b)->rssi - ((const wifi_ap_record_t *)a)->rssi;
 }
 
-/**
- * @brief Guarda el resultado del escaneo: sin SSID ocultos ni repetidos, de mayor a menor RSSI.
- */
+/* Sin SSID ocultos ni repetidos, de mayor a menor RSSI. */
 static void wifi_escaneo_fin(void)
 {
     uint16_t n = WIFI_ESCANEO_MAX_REGISTROS;
@@ -152,8 +148,8 @@ static void wifi_probar_candidata(void)
     char clave[SRV_WIFI_CLAVE_MAX_LEN + 1];
     srv_wifi_redes_leer(s_cand[s_cand_idx], ssid, clave);
 
-    /* ssid[32] y password[64] de ESP-IDF no reservan el terminador: un SSID de 32 caracteres
-     * o una clave de 64 se copian completos (strlcpy los truncaría en un carácter). */
+    /* ssid[32] y password[64] de wifi_config_t no llevan terminador: con strlcpy un SSID de 32
+     * caracteres o una clave de 64 quedarían truncados. */
     wifi_config_t sta_config = { 0 };
     memcpy(sta_config.sta.ssid, ssid, strnlen(ssid, sizeof(sta_config.sta.ssid)));
     memcpy(sta_config.sta.password, clave, strnlen(clave, sizeof(sta_config.sta.password)));
@@ -166,9 +162,7 @@ static void wifi_probar_candidata(void)
     esp_wifi_connect();
 }
 
-/**
- * @brief Arma la lista de candidatas (guardadas visibles por RSSI, luego el resto) y prueba la primera.
- */
+/* Candidatas: primero las guardadas que aparecieron en el escaneo (por RSSI), después el resto. */
 static void wifi_seleccionar_y_conectar(void)
 {
     s_seleccion_pendiente = false;
@@ -270,7 +264,8 @@ static void wifi_evento_handler(void *arg, esp_event_base_t base, int32_t id, vo
             return;
         }
         /* Una red que no apareció en el escaneo se prueba una sola vez. */
-        int max_reintentos = (s_conectado_alguna_vez || s_cand_idx < s_cand_visibles) ? WIFI_REINTENTOS_POR_RED : 0;
+        int max_reintentos =
+            (s_conectado_alguna_vez || s_cand_idx < s_cand_visibles) ? WIFI_REINTENTOS_POR_RED : 0;
         if (s_reintentos >= max_reintentos) {
             if (s_conectado_alguna_vez) {
                 ESP_LOGW(TAG, "Se perdio la red, buscando redes guardadas");

@@ -1,14 +1,13 @@
 /**
  * @file mqtt_json.h
- * @brief Contrato JSON de MQTT: serialización de telemetría, respuestas y estado de
- *        calibración, e interpretación de los comandos de calibración.
+ * @brief Formato JSON de los mensajes MQTT: telemetría, calibración y estado.
  *
- * Todo el formato de los mensajes (campos, decimales, null, textos de error) está en este
- * módulo; task_mqtt solo publica y despacha. Contrato completo:
- * 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
+ * Contrato completo: 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
+ * Las funciones que arman un mensaje devuelven el texto (liberar con mqtt_json_liberar) o NULL
+ * si no hubo memoria.
  *
- * Las funciones que serializan devuelven un texto reservado (liberar con mqtt_json_liberar)
- * o NULL si no hubo memoria.
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #ifndef MQTT_JSON_H
@@ -20,49 +19,27 @@
 #include "msg_calib.h"
 #include "msg_sistema.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* Respuesta a un comando que no se pudo interpretar. */
 #define MQTT_JSON_COMANDO_INVALIDO "{\"ok\":false,\"error\":\"comando invalido\"}"
 
-/** telemetria/sensores: magnitudes (null si la lectura falló) y validez por sensor. */
+/* Las magnitudes de una lectura fallida salen en null. */
 char *mqtt_json_sensores(const msg_sensor_t *s);
-
-/** telemetria/crudos: T del DS18B20 sin corregir y tensiones filtradas (null si falló). */
 char *mqtt_json_crudos(const msg_sensor_t *s);
-
-/** telemetria/alimentacion: tensión y % de batería, fuente externa, presencia y validez. */
 char *mqtt_json_alimentacion(const msg_alim_t *p);
-
-/** cmd/calibracion/respuesta: intermedia ("esperando") o final (ok, error, valores). */
 char *mqtt_json_calib_ack(const calib_ack_t *a);
 
 /**
- * calibracion/estado: constantes de cada sensor y sesión abierta.
- * Cualquiera de los dos estados puede ser NULL (todavía no recibido); NULL si ambos lo son.
+ * @brief Cualquiera de los dos puede ser NULL si todavía no llegó; devuelve NULL si faltan ambos.
  */
 char *mqtt_json_calib_estado(const calib_estado_sensor_t *sensor, const calib_estado_bat_t *bat);
 
-/** sistema: estado ("activo" | "bat_baja" | "error"), fuente ("externa" | "bateria") y
- *  fallas de hardware activas ("adc", "ds18b20", "display"). */
 char *mqtt_json_sistema(const msg_sistema_t *m);
 
 /**
- * @brief Interpreta un comando de calibración.
- * @return false si el comando es inválido. Con true, err != CALIB_ERR_NINGUNO indica un
- *         comando bien formado que se rechaza sin pasarlo a la tarea (se responde err).
+ * @return false si el comando está mal formado. Con true, err != CALIB_ERR_NINGUNO es un comando
+ *         válido que se rechaza sin pasarlo a la tarea.
  */
 bool mqtt_json_leer_comando(const char *datos, int len, calib_comando_t *cmd, calib_error_t *err);
 
-/**
- * @brief Libera un texto devuelto por las funciones de serialización.
- */
 void mqtt_json_liberar(char *txt);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* MQTT_JSON_H */

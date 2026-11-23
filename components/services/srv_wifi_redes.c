@@ -1,11 +1,11 @@
 /**
  * @file srv_wifi_redes.c
- * @brief Implementación de la lista de redes WiFi guardadas.
+ * @brief Redes WiFi guardadas.
  *
- * Se persiste como un único blob con las redes en orden (arreglo de red_t).
+ * Se guardan en un solo blob: el arreglo de red_t en orden.
  *
  * @author Luciano Rojas
- * @date 2026-08-01
+ * @date 2026-08
  */
 
 #include "srv_wifi_redes.h"
@@ -113,7 +113,8 @@ int srv_wifi_redes_buscar(const char *ssid)
     return idx;
 }
 
-bool srv_wifi_redes_leer(uint8_t idx, char ssid[SRV_WIFI_SSID_MAX_LEN + 1], char clave[SRV_WIFI_CLAVE_MAX_LEN + 1])
+bool srv_wifi_redes_leer(uint8_t idx, char ssid[SRV_WIFI_SSID_MAX_LEN + 1],
+                         char clave[SRV_WIFI_CLAVE_MAX_LEN + 1])
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool ok = idx < s_redes_n;

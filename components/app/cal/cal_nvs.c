@@ -1,18 +1,20 @@
 /**
  * @file cal_nvs.c
- * @brief Implementación de la persistencia de los registros de calibración.
+ * @brief Registros de calibración en NVS.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #include "cal_nvs.h"
+#include "nvs.h"
+#include "esp_log.h"
 
 #include <stdint.h>
 #include <string.h>
 
-#include "nvs.h"
-#include "esp_log.h"
-
 #define CAL_NVS_NAMESPACE "sensor_cal"
-#define CAL_NVS_REG_MAX   64 /* bytes: mayor que el registro más grande (pH, 32 B) */
+#define CAL_NVS_REG_MAX   64 /* bytes; el registro más grande es el de pH (32 B) */
 
 static const char *TAG = "CAL_NVS";
 
@@ -23,7 +25,8 @@ static void cal_nvs_cargar_registro(nvs_handle_t h, cal_nvs_registro_t *r)
 
     uint8_t buf[CAL_NVS_REG_MAX];
     if (r->tam > sizeof(buf)) {
-        ESP_LOGE(TAG, "Calibracion '%s': registro de %u bytes mayor que el buffer", r->clave, (unsigned)r->tam);
+        ESP_LOGE(TAG, "Calibracion '%s': registro de %u bytes mayor que el buffer", r->clave,
+                 (unsigned)r->tam);
         return;
     }
     size_t len = sizeof(buf);
@@ -33,8 +36,8 @@ static void cal_nvs_cargar_registro(nvs_handle_t h, cal_nvs_registro_t *r)
         return;
     }
     if (ret != ESP_OK || len != r->tam) {
-        ESP_LOGE(TAG, "Calibracion '%s': registro invalido (%s, %u bytes), valores de fabrica",
-                 r->clave, esp_err_to_name(ret), (unsigned)len);
+        ESP_LOGE(TAG, "Calibracion '%s': registro invalido (%s, %u bytes), valores de fabrica", r->clave,
+                 esp_err_to_name(ret), (unsigned)len);
         return;
     }
     if (!r->valido(buf)) {

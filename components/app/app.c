@@ -1,6 +1,9 @@
 /**
  * @file app.c
- * @brief Constructor de la aplicación: crea recursos compartidos y tasks.
+ * @brief Arranque de la aplicación: drivers, recursos de IPC y tareas.
+ *
+ * @author Luciano Rojas
+ * @date 2026-05
  */
 
 #include "app.h"
@@ -10,40 +13,40 @@
 #include "msg_conexion.h"
 #include "msg_calib.h"
 #include "msg_sistema.h"
-#include "freertos/task.h"
-#include "drv_i2c.h"
-#include "drv_ads1115.h"
-#include "drv_power.h"
-#include "nvs_flash.h"
-#include "esp_log.h"
 #include "task_sistema.h"
 #include "task_sensor.h"
 #include "task_display.h"
 #include "task_alim.h"
 #include "task_conexion.h"
 #include "task_mqtt.h"
+#include "drv_i2c.h"
+#include "drv_ads1115.h"
+#include "drv_power.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+#include "esp_log.h"
 
 #include <stdlib.h>
 
-/* Prioridades por criticidad y plazo (mayor número = mayor prioridad):
- *   power   6  VCC_DET y CHRG_EN: protección del hardware
- *   sensor  5  período fijo de 2 s (vTaskDelayUntil)
- *   system  4  reacciona a eventos, sin plazo estricto
- *   mqtt    3  la red agrega latencias de cientos de ms
- *   display 2  interfaz con el usuario
- *   connect 2  indicador de señal
- * task_sensor se fija al núcleo 1 (APP_CPU): WiFi y lwIP corren en el núcleo 0. */
-#define TASK_ALIM_STACK   3584
-#define TASK_ALIM_PRIO    6
-#define TASK_SENSOR_STACK  4096
-#define TASK_SENSOR_PRIO   5
-#define TASK_SENSOR_NUCLEO 1
+/* Prioridad según criticidad y plazo:
+ *   alim     6  VCC_DET y CHRG_EN protegen el hardware
+ *   sensor   5  período fijo de 2 s
+ *   sistema  4  reacciona a eventos, sin plazo estricto
+ *   mqtt     3  la red ya agrega cientos de ms
+ *   display  2
+ *   conexion 2
+ * task_sensor va en el núcleo 1: WiFi y lwIP corren en el 0. */
+#define TASK_ALIM_STACK     3584
+#define TASK_ALIM_PRIO      6
+#define TASK_SENSOR_STACK   4096
+#define TASK_SENSOR_PRIO    5
+#define TASK_SENSOR_NUCLEO  1
 #define TASK_SISTEMA_STACK  4096
 #define TASK_SISTEMA_PRIO   4
-#define TASK_MQTT_STACK    6144
-#define TASK_MQTT_PRIO     3
-#define TASK_DISPLAY_STACK 4096
-#define TASK_DISPLAY_PRIO  2
+#define TASK_MQTT_STACK     6144
+#define TASK_MQTT_PRIO      3
+#define TASK_DISPLAY_STACK  4096
+#define TASK_DISPLAY_PRIO   2
 #define TASK_CONEXION_STACK 4096
 #define TASK_CONEXION_PRIO  2
 
@@ -83,9 +86,7 @@ static void app_iniciar_nvs(void)
     }
 }
 
-/**
- * @brief Sin un recurso de IPC o una tarea el firmware no puede operar: se reinicia el equipo.
- */
+/* Sin un recurso de IPC o una tarea el firmware no puede funcionar: se reinicia el equipo. */
 static void app_requerir(bool ok, const char *recurso)
 {
     if (!ok) {
@@ -106,7 +107,6 @@ static void app_crear_tarea(TaskFunction_t fn, const char *nombre, uint32_t stac
 {
     app_requerir(xTaskCreatePinnedToCore(fn, nombre, stack, NULL, prio, NULL, nucleo) == pdPASS, nombre);
 }
-
 
 void app_iniciar(void)
 {
@@ -130,40 +130,42 @@ void app_iniciar(void)
     g_queue_sensor_mqtt = app_crear_queue(APP_BUZON_LEN, sizeof(msg_sensor_t), "sensor_data_mqtt_queue");
     g_queue_alim_mqtt = app_crear_queue(APP_BUZON_LEN, sizeof(msg_alim_t), "power_event_mqtt_queue");
     g_queue_alim_display = app_crear_queue(APP_BUZON_LEN, sizeof(msg_alim_t), "power_event_display_queue");
-    g_queue_estado_display = app_crear_queue(APP_BUZON_LEN, sizeof(sistema_estado_t), "system_state_display_queue");
+    g_queue_estado_display =
+        app_crear_queue(APP_BUZON_LEN, sizeof(sistema_estado_t), "system_state_display_queue");
     g_queue_estado_mqtt = app_crear_queue(APP_BUZON_LEN, sizeof(msg_sistema_t), "system_state_mqtt_queue");
     g_queue_salud = app_crear_queue(APP_BUZON_LEN, sizeof(uint8_t), "system_salud_queue");
 
     g_queue_calib_sensor = app_crear_queue(CALIB_QUEUE_LEN, sizeof(calib_comando_t), "calib_cmd_queue");
     g_queue_calib_bat = app_crear_queue(CALIB_QUEUE_LEN, sizeof(calib_comando_t), "calib_bat_queue");
     g_queue_calib_ack = app_crear_queue(CALIB_QUEUE_LEN, sizeof(calib_ack_t), "calib_ack_queue");
-    g_queue_calib_estado_sensor = app_crear_queue(APP_BUZON_LEN, sizeof(calib_estado_sensor_t),
-                                                 "calib_estado_sensor_queue");
-    g_queue_calib_estado_bat = app_crear_queue(APP_BUZON_LEN, sizeof(calib_estado_bat_t), "calib_estado_bat_queue");
+    g_queue_calib_estado_sensor =
+        app_crear_queue(APP_BUZON_LEN, sizeof(calib_estado_sensor_t), "calib_estado_sensor_queue");
+    g_queue_calib_estado_bat =
+        app_crear_queue(APP_BUZON_LEN, sizeof(calib_estado_bat_t), "calib_estado_bat_queue");
 
     g_set_mqtt = xQueueCreateSet(MQTT_QUEUE_SET_LEN);
     app_requerir(g_set_mqtt != NULL, "mqtt_queue_set");
     app_requerir(xQueueAddToSet(g_queue_sensor_mqtt, g_set_mqtt) == pdPASS &&
-                xQueueAddToSet(g_queue_alim_mqtt, g_set_mqtt) == pdPASS &&
-                xQueueAddToSet(g_queue_calib_ack, g_set_mqtt) == pdPASS &&
-                xQueueAddToSet(g_queue_calib_estado_sensor, g_set_mqtt) == pdPASS &&
-                xQueueAddToSet(g_queue_calib_estado_bat, g_set_mqtt) == pdPASS &&
-                xQueueAddToSet(g_queue_estado_mqtt, g_set_mqtt) == pdPASS,
-                "mqtt_queue_set (miembros)");
+                     xQueueAddToSet(g_queue_alim_mqtt, g_set_mqtt) == pdPASS &&
+                     xQueueAddToSet(g_queue_calib_ack, g_set_mqtt) == pdPASS &&
+                     xQueueAddToSet(g_queue_calib_estado_sensor, g_set_mqtt) == pdPASS &&
+                     xQueueAddToSet(g_queue_calib_estado_bat, g_set_mqtt) == pdPASS &&
+                     xQueueAddToSet(g_queue_estado_mqtt, g_set_mqtt) == pdPASS,
+                 "mqtt_queue_set (miembros)");
 
     g_set_display = xQueueCreateSet(DISPLAY_QUEUE_SET_LEN);
     app_requerir(g_set_display != NULL, "display_queue_set");
     app_requerir(xQueueAddToSet(g_queue_sensor_display, g_set_display) == pdPASS &&
-                xQueueAddToSet(g_queue_alim_display, g_set_display) == pdPASS &&
-                xQueueAddToSet(g_queue_conexion_display, g_set_display) == pdPASS &&
-                xQueueAddToSet(g_queue_estado_display, g_set_display) == pdPASS,
-                "display_queue_set (miembros)");
+                     xQueueAddToSet(g_queue_alim_display, g_set_display) == pdPASS &&
+                     xQueueAddToSet(g_queue_conexion_display, g_set_display) == pdPASS &&
+                     xQueueAddToSet(g_queue_estado_display, g_set_display) == pdPASS,
+                 "display_queue_set (miembros)");
 
     g_set_sistema = xQueueCreateSet(SISTEMA_QUEUE_SET_LEN);
     app_requerir(g_set_sistema != NULL, "system_queue_set");
     app_requerir(xQueueAddToSet(g_queue_alim_sistema, g_set_sistema) == pdPASS &&
-                xQueueAddToSet(g_queue_salud, g_set_sistema) == pdPASS,
-                "system_queue_set (miembros)");
+                     xQueueAddToSet(g_queue_salud, g_set_sistema) == pdPASS,
+                 "system_queue_set (miembros)");
 
     app_crear_tarea(task_sistema, "task_sistema", TASK_SISTEMA_STACK, TASK_SISTEMA_PRIO, tskNO_AFFINITY);
     app_crear_tarea(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO, TASK_SENSOR_NUCLEO);

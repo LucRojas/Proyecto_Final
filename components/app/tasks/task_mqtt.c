@@ -1,38 +1,24 @@
 /**
  * @file task_mqtt.c
- * @brief Publicación de telemetría por MQTT hacia el dashboard (Node-RED + Mosquitto).
+ * @brief Tarea MQTT: telemetría, estado del equipo y comandos de calibración.
  *
- * Reutiliza la conectividad WiFi ya existente (srv_wifi). Cuando el equipo está
- * conectado levanta un cliente esp-mqtt con Last Will Testament sobre el tópico
- * de estado, publica "online" (retenido) al conectar y serializa a JSON las
- * mediciones que recibe por las colas de fan-out.
- *
- * La conexión se mantiene en ambos modos de alimentación (a batería el WiFi opera
- * en modem-sleep máximo) y cada medición se publica al obtenerse.
- *
- * ts: hora de la medición en ms desde la época Unix (UTC), sincronizada por SNTP (srv_hora).
- * Se omite mientras la hora no esté sincronizada.
- *
- * Contrato de tópicos (device id = CONFIG_DISPOSITIVO_ID, por defecto "agua01"):
- *   ca/agua01/estado                    -> "online"/"offline" (LWT, QoS1, retenido)
- *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valida_temp, valida_ph,
- *                                           valida_tds, valida_ntu, valid} (null si la lectura falló)
- *   ca/agua01/telemetria/crudos         -> {ts, temp_cruda_c, v_ph, v_tds, v_turb} (null si la lectura falló)
- *   ca/agua01/telemetria/alimentacion   -> {ts, v, pct, charging, present, valid}
- *   ca/agua01/cmd/calibracion           <- {"sensor":"temp","point":"bajo"} | {"sensor":"temp","point":"alto","ref":39.6}
- *                                          | {"sensor":"ph","point":4|7|10} | {"sensor":"tds","ec":1413}
- *                                          | {"sensor":"turb","point":"clear"} | {"sensor":"bat"[,"v":5.02]}
- *                                          | {"sensor":"<sensor>","action":"reset"|"cancel"} (cancel: no en bat)
- *   ca/agua01/cmd/calibracion/respuesta -> {sensor, action, point, estado:"esperando"}
- *                                          | {sensor, action, point, ok, value[, error][, datos del sensor]}
- *   ca/agua01/calibracion/estado        -> constantes y sesión abierta por sensor (QoS1, retenido)
- *   ca/agua01/sistema                   -> {estado, alimentacion, fallas[]} (QoS1, retenido)
- *
+ * Tópicos (<id> = CONFIG_DISPOSITIVO_ID):
+ *   ca/<id>/estado                     "online" / "offline" (LWT)            QoS 1, retenido
+ *   ca/<id>/telemetria/sensores        ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valid_temp,
+ *                                      valid_ph, valid_tds, valid_ntu, valid
+ *   ca/<id>/telemetria/crudos          ts, temp_raw_c, v_ph, v_tds, v_turb
+ *   ca/<id>/telemetria/alimentacion    ts, v, pct, charging, present, valid
+ *   ca/<id>/cmd/calibracion            comandos (ver mqtt_json.c)
+ *   ca/<id>/cmd/calibracion/respuesta  "esperando" o resultado final
+ *   ca/<id>/calibracion/estado         constantes y sesión abierta           QoS 1, retenido
+ *   ca/<id>/sistema                    estado, alimentacion, fallas          QoS 1, retenido
  * Contrato completo: 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
  *
- * Configuración del broker: por defecto CONFIG_MQTT_URI_BROKER (menuconfig) y las credenciales
- * de mqtt_secretos.h (no versionado). Puede sobreescribirse persistiendo en NVS
- * (namespace "mqtt_cfg") las claves "uri", "user" y "pass".
+ * Broker: CONFIG_MQTT_URI_BROKER y las credenciales de mqtt_secretos.h; se pueden pisar con
+ * las claves "uri", "user" y "pass" del namespace "mqtt_cfg" de la NVS.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #include "task_mqtt.h"
@@ -44,7 +30,7 @@
 #include "mqtt_json.h"
 
 #if !__has_include("mqtt_secretos.h")
-#error "Falta components/app/mqtt_secretos.h: copiar mqtt_secretos.h.ejemplo y completar las credenciales del broker"
+#error "Falta mqtt_secretos.h: copiar mqtt_secretos.h.ejemplo y completar las credenciales"
 #endif
 #include "mqtt_secretos.h"
 
@@ -57,24 +43,23 @@
 
 #define DISPOSITIVO_ID CONFIG_DISPOSITIVO_ID
 
-#define TOPICO_ESTADO    "ca/" DISPOSITIVO_ID "/estado"
-#define TOPICO_SENSORES   "ca/" DISPOSITIVO_ID "/telemetria/sensores"
+#define TOPICO_ESTADO       "ca/" DISPOSITIVO_ID "/estado"
+#define TOPICO_SENSORES     "ca/" DISPOSITIVO_ID "/telemetria/sensores"
 #define TOPICO_CRUDOS       "ca/" DISPOSITIVO_ID "/telemetria/crudos"
-#define TOPICO_ALIM     "ca/" DISPOSITIVO_ID "/telemetria/alimentacion"
-#define TOPICO_CALIB     "ca/" DISPOSITIVO_ID "/cmd/calibracion"
-#define TOPICO_CALIB_ACK "ca/" DISPOSITIVO_ID "/cmd/calibracion/respuesta"
+#define TOPICO_ALIM         "ca/" DISPOSITIVO_ID "/telemetria/alimentacion"
+#define TOPICO_CALIB        "ca/" DISPOSITIVO_ID "/cmd/calibracion"
+#define TOPICO_CALIB_ACK    "ca/" DISPOSITIVO_ID "/cmd/calibracion/respuesta"
 #define TOPICO_CALIB_ESTADO "ca/" DISPOSITIVO_ID "/calibracion/estado"
-#define TOPICO_SISTEMA   "ca/" DISPOSITIVO_ID "/sistema"
+#define TOPICO_SISTEMA      "ca/" DISPOSITIVO_ID "/sistema"
 
 #define MQTT_ESTADO_OFFLINE "offline"
 #define MQTT_ESTADO_ONLINE  "online"
-
 
 static const char *TAG = "TASK_MQTT";
 
 static esp_mqtt_client_handle_t s_cliente;
 static volatile bool s_conectado;
-static SemaphoreHandle_t s_sem_conexion; /* conexión al broker: publicar el estado de calibración */
+static SemaphoreHandle_t s_sem_conexion; /* lo da el handler al conectar: republicar los retenidos */
 
 static calib_estado_sensor_t s_estado_sensor;
 static calib_estado_bat_t s_estado_bat;
@@ -83,12 +68,8 @@ static bool s_hay_estado_bat;
 static msg_sistema_t s_sistema;
 static bool s_hay_sistema;
 
-/**
- * @brief Carga la configuración del broker desde NVS, con valores por defecto.
- */
-static void mqtt_cargar_config(char *uri, size_t uri_len,
-                          char *usuario, size_t usuario_len,
-                          char *clave, size_t clave_len)
+static void mqtt_cargar_config(char *uri, size_t uri_len, char *usuario, size_t usuario_len, char *clave,
+                               size_t clave_len)
 {
     strlcpy(uri, CONFIG_MQTT_URI_BROKER, uri_len);
     strlcpy(usuario, MQTT_USER_DEFAULT, usuario_len);
@@ -109,9 +90,6 @@ static void mqtt_cargar_config(char *uri, size_t uri_len,
     nvs_close(h);
 }
 
-/**
- * @brief Publica un texto JSON en un tópico y lo libera.
- */
 static void mqtt_publicar(const char *topico, char *payload, int qos, int retain)
 {
     if (payload == NULL) {
@@ -126,8 +104,10 @@ static void mqtt_publicar_estado_calib(void)
     if (!s_conectado) {
         return;
     }
-    mqtt_publicar(TOPICO_CALIB_ESTADO, mqtt_json_calib_estado(s_hay_estado_sensor ? &s_estado_sensor : NULL,
-                                                          s_hay_estado_bat ? &s_estado_bat : NULL), 1, 1);
+    mqtt_publicar(TOPICO_CALIB_ESTADO,
+                  mqtt_json_calib_estado(s_hay_estado_sensor ? &s_estado_sensor : NULL,
+                                         s_hay_estado_bat ? &s_estado_bat : NULL),
+                  1, 1);
 }
 
 static void mqtt_publicar_sistema(void)
@@ -179,24 +159,34 @@ static void mqtt_log_error(const esp_mqtt_error_codes_t *err)
     if (err->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
         const char *motivo = "?";
         switch (err->connect_return_code) {
-            case MQTT_CONNECTION_REFUSE_PROTOCOL:           motivo = "protocolo no soportado"; break;
-            case MQTT_CONNECTION_REFUSE_ID_REJECTED:        motivo = "client id rechazado"; break;
-            case MQTT_CONNECTION_REFUSE_SERVER_UNAVAILABLE: motivo = "servidor no disponible"; break;
-            case MQTT_CONNECTION_REFUSE_BAD_USERNAME:       motivo = "usuario o contrasena incorrectos"; break;
-            case MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED:     motivo = "no autorizado"; break;
-            default: break;
+            case MQTT_CONNECTION_REFUSE_PROTOCOL:
+                motivo = "protocolo no soportado";
+                break;
+            case MQTT_CONNECTION_REFUSE_ID_REJECTED:
+                motivo = "client id rechazado";
+                break;
+            case MQTT_CONNECTION_REFUSE_SERVER_UNAVAILABLE:
+                motivo = "servidor no disponible";
+                break;
+            case MQTT_CONNECTION_REFUSE_BAD_USERNAME:
+                motivo = "usuario o contrasena incorrectos";
+                break;
+            case MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED:
+                motivo = "no autorizado";
+                break;
+            default:
+                break;
         }
         ESP_LOGW(TAG, "Broker rechazo la conexion: %s", motivo);
     } else if (err->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
-        ESP_LOGW(TAG, "Error de transporte MQTT (esp-tls 0x%x, errno %d)",
-                 err->esp_tls_last_esp_err, err->esp_transport_sock_errno);
+        ESP_LOGW(TAG, "Error de transporte MQTT (esp-tls 0x%x, errno %d)", err->esp_tls_last_esp_err,
+                 err->esp_transport_sock_errno);
     } else {
         ESP_LOGW(TAG, "Error de MQTT (tipo %d)", err->error_type);
     }
 }
 
-static void mqtt_evento_handler(void *handler_args, esp_event_base_t base,
-                               int32_t event_id, void *event_data)
+static void mqtt_evento_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     (void)handler_args;
     (void)base;
@@ -312,8 +302,7 @@ void task_mqtt(void *pvParameters)
         return;
     }
 
-    /* El cliente arranca con la primera conexión WiFi; después se reconecta solo ante cortes
-     * de la red. Mientras tanto las colas retienen el último dato (buzones). */
+    /* Después de arrancar, esp-mqtt se reconecta solo ante cortes de la red. */
     xEventGroupWaitBits(g_event_group_sistema, CONEXION_BIT_WIFI, pdFALSE, pdTRUE, portMAX_DELAY);
     esp_mqtt_client_start(s_cliente);
 

@@ -1,57 +1,54 @@
 /**
  * @file mqtt_json.c
- * @brief Implementación del contrato JSON de MQTT.
+ * @brief Formato JSON de los mensajes MQTT.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #include "mqtt_json.h"
 #include "srv_hora.h"
-
-#include <string.h>
-#include <math.h>
-
 #include "cJSON.h"
 
-#define CALIB_BAT_V_REF_DEFECTO   5.0f  /* tensión de referencia por defecto aplicada en BAT+ */
+#include <math.h>
+#include <string.h>
 
-/* Decimales publicados: los float se redondean para que cJSON no imprima los dígitos espurios
- * de la conversión a double (1.65f -> 1.6499999761581421). Por debajo de la resolución de
- * cada medición: ADS1115 125 uV, DS18B20 0,0625 °C. */
-#define JSON_DEC_V      4 /* tensiones (V) */
-#define JSON_DEC_TEMP   3 /* °C */
-#define JSON_DEC_PH     3
-#define JSON_DEC_PPM    0 /* exactitud ±100 ppm (DFRobot) */
-#define JSON_DEC_NTU    0 /* ~0,9 NTU por paso del ADC cerca de 0 NTU */
-#define JSON_DEC_CONST  4 /* ganancia, K, factores (adimensionales) */
-#define JSON_DEC_PENDIENTE  5 /* V/pH */
-#define JSON_DEC_PCT    1
+#define CALIB_BAT_V_REF_DEFECTO 5.0f /* si el comando no trae "v" */
 
-/* Orden de publicación de los puntos (el del procedimiento). */
+/* Decimales publicados. Sin redondear, cJSON imprime los dígitos de la conversión a double
+ * (1.65f -> 1.6499999761581421). Quedan por debajo de la resolución de cada medición:
+ * ADS1115 125 uV, DS18B20 0,0625 °C. */
+#define JSON_DEC_V         4
+#define JSON_DEC_TEMP      3
+#define JSON_DEC_PH        3
+#define JSON_DEC_PPM       0 /* exactitud del SEN0244: +-100 ppm */
+#define JSON_DEC_NTU       0 /* cerca de 0 NTU cada paso del ADC son ~0,9 NTU */
+#define JSON_DEC_CONST     4 /* ganancia, K, factores */
+#define JSON_DEC_PENDIENTE 5 /* V/pH */
+#define JSON_DEC_PCT       1
+#define JSON_DEC_ACK_VALOR 4
+
+/* Mismo orden que el procedimiento de calibración. */
 static const calib_punto_t CALIB_PUNTOS_ORDEN[] = {
-    CALIB_PUNTO_TEMP_BAJO, CALIB_PUNTO_TEMP_ALTO,
-    CALIB_PUNTO_PH_7, CALIB_PUNTO_PH_4, CALIB_PUNTO_PH_10,
-    CALIB_PUNTO_TURB_LIMPIA,
+    CALIB_PUNTO_TEMP_BAJO, CALIB_PUNTO_TEMP_ALTO, CALIB_PUNTO_PH_7,
+    CALIB_PUNTO_PH_4,      CALIB_PUNTO_PH_10,     CALIB_PUNTO_TURB_LIMPIA,
 };
 
 static const char *const CALIB_AUX_NOMBRES[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
     [CALIB_SENSOR_TEMP] = { "offset_c" },
-    [CALIB_SENSOR_PH]   = { "tension_ph7_v", "pct_acida", "pct_basica" },
-    [CALIB_SENSOR_TDS]  = { "v" },
-    [CALIB_SENSOR_BAT]  = { "v_medida" },
+    [CALIB_SENSOR_PH] = { "tension_ph7_v", "pct_acida", "pct_basica" },
+    [CALIB_SENSOR_TDS] = { "v" },
+    [CALIB_SENSOR_BAT] = { "v_medida" },
 };
 
 static const uint8_t CALIB_AUX_DEC[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
     [CALIB_SENSOR_TEMP] = { JSON_DEC_TEMP },
-    [CALIB_SENSOR_PH]   = { JSON_DEC_V, JSON_DEC_PCT, JSON_DEC_PCT },
-    [CALIB_SENSOR_TDS]  = { JSON_DEC_V },
-    [CALIB_SENSOR_BAT]  = { JSON_DEC_V },
+    [CALIB_SENSOR_PH] = { JSON_DEC_V, JSON_DEC_PCT, JSON_DEC_PCT },
+    [CALIB_SENSOR_TDS] = { JSON_DEC_V },
+    [CALIB_SENSOR_BAT] = { JSON_DEC_V },
 };
 
-/* value: T_raw o ganancia (temp), V (pH, turbidez), K (TDS), k (batería) */
-#define JSON_DEC_ACK_VALOR 4
-
-/**
- * @brief Serializa y libera el objeto.
- */
+/* Libera el objeto. */
 static char *json_a_texto(cJSON *raiz)
 {
     char *txt = cJSON_PrintUnformatted(raiz);
@@ -62,11 +59,16 @@ static char *json_a_texto(cJSON *raiz)
 static const char *json_nombre_sensor(calib_sensor_t sensor)
 {
     switch (sensor) {
-        case CALIB_SENSOR_TEMP: return "temp";
-        case CALIB_SENSOR_PH:   return "ph";
-        case CALIB_SENSOR_TDS:  return "tds";
-        case CALIB_SENSOR_TURB: return "turb";
-        case CALIB_SENSOR_BAT:  return "bat";
+        case CALIB_SENSOR_TEMP:
+            return "temp";
+        case CALIB_SENSOR_PH:
+            return "ph";
+        case CALIB_SENSOR_TDS:
+            return "tds";
+        case CALIB_SENSOR_TURB:
+            return "turb";
+        case CALIB_SENSOR_BAT:
+            return "bat";
     }
     return "?";
 }
@@ -74,9 +76,12 @@ static const char *json_nombre_sensor(calib_sensor_t sensor)
 static const char *json_nombre_accion(calib_accion_t accion)
 {
     switch (accion) {
-        case CALIB_ACCION_PUNTO:  return "point";
-        case CALIB_ACCION_RESTAURAR:  return "reset";
-        case CALIB_ACCION_CANCELAR: return "cancel";
+        case CALIB_ACCION_PUNTO:
+            return "point";
+        case CALIB_ACCION_RESTAURAR:
+            return "reset";
+        case CALIB_ACCION_CANCELAR:
+            return "cancel";
     }
     return "?";
 }
@@ -84,40 +89,62 @@ static const char *json_nombre_accion(calib_accion_t accion)
 static const char *json_texto_error(calib_error_t err)
 {
     switch (err) {
-        case CALIB_ERR_NINGUNO:            return "";
-        case CALIB_ERR_SISTEMA:         return "sistema en error";
-        case CALIB_ERR_OCUPADO:         return "ocupado";
-        case CALIB_ERR_SESION_TEMP:     return "sesion abierta de temperatura";
-        case CALIB_ERR_SESION_PH:       return "sesion abierta de ph";
-        case CALIB_ERR_LECTURA:         return "fallo de lectura";
-        case CALIB_ERR_INESTABLE:       return "inestable";
-        case CALIB_ERR_CANCELADO:       return "cancelado";
-        case CALIB_ERR_TEMP_RANGO:      return "temperatura fuera de rango";
-        case CALIB_ERR_REF_RANGO:       return "referencia fuera de rango";
-        case CALIB_ERR_FALTA_BAJO:      return "falta punto bajo";
-        case CALIB_ERR_PUNTO_INVALIDO:  return "punto invalido";
-        case CALIB_ERR_NO_CORRESPONDE:  return "no corresponde al punto";
-        case CALIB_ERR_PUNTOS_CERCANOS: return "puntos muy cercanos";
-        case CALIB_ERR_RANGO:           return "fuera de rango";
-        case CALIB_ERR_RANGO_SENSOR:    return "fuera de rango del sensor";
-        case CALIB_ERR_NVS:             return "error de NVS";
+        case CALIB_ERR_NINGUNO:
+            return "";
+        case CALIB_ERR_SISTEMA:
+            return "sistema en error";
+        case CALIB_ERR_OCUPADO:
+            return "ocupado";
+        case CALIB_ERR_SESION_TEMP:
+            return "sesion abierta de temperatura";
+        case CALIB_ERR_SESION_PH:
+            return "sesion abierta de ph";
+        case CALIB_ERR_LECTURA:
+            return "fallo de lectura";
+        case CALIB_ERR_INESTABLE:
+            return "inestable";
+        case CALIB_ERR_CANCELADO:
+            return "cancelado";
+        case CALIB_ERR_TEMP_RANGO:
+            return "temperatura fuera de rango";
+        case CALIB_ERR_REF_RANGO:
+            return "referencia fuera de rango";
+        case CALIB_ERR_FALTA_BAJO:
+            return "falta punto bajo";
+        case CALIB_ERR_PUNTO_INVALIDO:
+            return "punto invalido";
+        case CALIB_ERR_NO_CORRESPONDE:
+            return "no corresponde al punto";
+        case CALIB_ERR_PUNTOS_CERCANOS:
+            return "puntos muy cercanos";
+        case CALIB_ERR_RANGO:
+            return "fuera de rango";
+        case CALIB_ERR_RANGO_SENSOR:
+            return "fuera de rango del sensor";
+        case CALIB_ERR_NVS:
+            return "error de NVS";
     }
     return "?";
 }
 
-/**
- * @brief Punto como valor JSON: número en pH, texto en temperatura y turbidez.
- */
+/* En pH el punto es un número; en temperatura y turbidez, un texto. */
 static cJSON *json_punto(calib_punto_t punto)
 {
     switch (punto) {
-        case CALIB_PUNTO_TEMP_BAJO:  return cJSON_CreateString("bajo");
-        case CALIB_PUNTO_TEMP_ALTO:  return cJSON_CreateString("alto");
-        case CALIB_PUNTO_PH_4:       return cJSON_CreateNumber(4);
-        case CALIB_PUNTO_PH_7:       return cJSON_CreateNumber(7);
-        case CALIB_PUNTO_PH_10:      return cJSON_CreateNumber(10);
-        case CALIB_PUNTO_TURB_LIMPIA: return cJSON_CreateString("clear");
-        case CALIB_PUNTO_NINGUNO:       break;
+        case CALIB_PUNTO_TEMP_BAJO:
+            return cJSON_CreateString("bajo");
+        case CALIB_PUNTO_TEMP_ALTO:
+            return cJSON_CreateString("alto");
+        case CALIB_PUNTO_PH_4:
+            return cJSON_CreateNumber(4);
+        case CALIB_PUNTO_PH_7:
+            return cJSON_CreateNumber(7);
+        case CALIB_PUNTO_PH_10:
+            return cJSON_CreateNumber(10);
+        case CALIB_PUNTO_TURB_LIMPIA:
+            return cJSON_CreateString("clear");
+        case CALIB_PUNTO_NINGUNO:
+            break;
     }
     return NULL;
 }
@@ -125,7 +152,8 @@ static cJSON *json_punto(calib_punto_t punto)
 static void json_agregar_puntos(cJSON *raiz, const char *nombre, uint8_t mascara)
 {
     cJSON *arreglo = cJSON_AddArrayToObject(raiz, nombre);
-    for (size_t i = 0; arreglo != NULL && i < sizeof(CALIB_PUNTOS_ORDEN) / sizeof(CALIB_PUNTOS_ORDEN[0]); i++) {
+    for (size_t i = 0; arreglo != NULL && i < sizeof(CALIB_PUNTOS_ORDEN) / sizeof(CALIB_PUNTOS_ORDEN[0]);
+         i++) {
         if (mascara & CALIB_PUNTO_BIT(CALIB_PUNTOS_ORDEN[i])) {
             cJSON_AddItemToArray(arreglo, json_punto(CALIB_PUNTOS_ORDEN[i]));
         }
@@ -207,9 +235,7 @@ static bool json_leer_punto(const cJSON *raiz, calib_comando_t *cmd, calib_error
     return false;
 }
 
-/**
- * @brief Agrega "ts" (ms Unix) a partir del instante monotónico de la medición.
- */
+/* Sin hora sincronizada no se agrega "ts". */
 static void json_agregar_ts(cJSON *raiz, int64_t t_us)
 {
     int64_t unix_ms;
@@ -289,7 +315,8 @@ char *mqtt_json_calib_ack(const calib_ack_t *a)
         }
         json_agregar_numero_si(raiz, "value", a->valor, JSON_DEC_ACK_VALOR);
         for (int i = 0; i < CALIB_ACK_AUX_N; i++) {
-            json_agregar_numero_si(raiz, CALIB_AUX_NOMBRES[a->cmd.sensor][i], a->aux[i], CALIB_AUX_DEC[a->cmd.sensor][i]);
+            json_agregar_numero_si(raiz, CALIB_AUX_NOMBRES[a->cmd.sensor][i], a->aux[i],
+                                   CALIB_AUX_DEC[a->cmd.sensor][i]);
         }
         json_agregar_numero_si(raiz, "temp", a->temp, JSON_DEC_TEMP);
         if (a->hay_faltan) {
@@ -377,6 +404,11 @@ char *mqtt_json_sistema(const msg_sistema_t *m)
     return json_a_texto(raiz);
 }
 
+/* Comandos aceptados:
+ *   {"sensor":"temp","point":"bajo"}     {"sensor":"temp","point":"alto","ref":39.6}
+ *   {"sensor":"ph","point":4|7|10}       {"sensor":"tds","ec":1413}
+ *   {"sensor":"turb","point":"clear"}    {"sensor":"bat"[,"v":5.02]}
+ *   {"sensor":"<sensor>","action":"reset"|"cancel"}   (cancel no aplica a bat) */
 bool mqtt_json_leer_comando(const char *datos, int len, calib_comando_t *cmd, calib_error_t *err)
 {
     cJSON *raiz = cJSON_ParseWithLength(datos, len);

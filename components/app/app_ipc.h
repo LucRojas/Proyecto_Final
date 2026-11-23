@@ -1,8 +1,12 @@
 /**
  * @file app_ipc.h
- * @brief Recursos de comunicación entre tareas: colas, queue set y event group (los crea app.c).
+ * @brief Colas, queue sets y event group compartidos entre tareas (los crea app.c).
  *
- * Los tipos de los mensajes están en mensajes/.
+ * Nombres: g_queue_<dato>_<tarea que la consume>. Las de largo APP_BUZON_LEN son buzones: el
+ * productor escribe con xQueueOverwrite y el consumidor siempre lee el último dato.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #ifndef APP_IPC_H
@@ -12,96 +16,75 @@
 #include "freertos/queue.h"
 #include "freertos/event_groups.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+/* --- Bits de g_event_group_sistema --- */
 
-#define SISTEMA_BIT_ACTIVO (1 << 0)
+#define SISTEMA_BIT_ACTIVO   (1 << 0)
 #define SISTEMA_BIT_BAT_BAJA (1 << 1)
-#define SISTEMA_BIT_ERROR  (1 << 2)
-#define SISTEMA_BIT_ALL    (SISTEMA_BIT_ACTIVO | SISTEMA_BIT_BAT_BAJA | SISTEMA_BIT_ERROR)
+#define SISTEMA_BIT_ERROR    (1 << 2)
+#define SISTEMA_BIT_ALL      (SISTEMA_BIT_ACTIVO | SISTEMA_BIT_BAT_BAJA | SISTEMA_BIT_ERROR)
 
-/* Calibración en curso. Cada bit lo pone la tarea dueña del estado y lo consulta la otra
- * antes de empezar un punto: se calibra un sensor a la vez. */
+/* Calibración en curso: cada bit lo pone la tarea dueña y lo consulta la otra antes de
+ * empezar un punto, para calibrar un sensor a la vez. */
 #define CALIB_BIT_ESPERA      (1 << 5) /* task_sensor: espera de estabilidad */
-#define CALIB_BIT_SESION_TEMP (1 << 6) /* task_sensor: sesión de temperatura abierta */
-#define CALIB_BIT_SESION_PH   (1 << 7) /* task_sensor: sesión de pH abierta */
-#define CALIB_BIT_BAT         (1 << 8) /* task_alim: medición de calibración */
+#define CALIB_BIT_SESION_TEMP (1 << 6) /* task_sensor */
+#define CALIB_BIT_SESION_PH   (1 << 7) /* task_sensor */
+#define CALIB_BIT_BAT         (1 << 8) /* task_alim */
 #define CALIB_BIT_SENSOR_ALL  (CALIB_BIT_ESPERA | CALIB_BIT_SESION_TEMP | CALIB_BIT_SESION_PH)
 
-/* Conectividad (task_conexion): WiFi asociado y con IP. task_mqtt lo espera para arrancar. */
-#define CONEXION_BIT_WIFI      (1 << 9)
+#define CONEXION_BIT_WIFI (1 << 9) /* WiFi con IP: lo espera task_mqtt para arrancar */
 
-/* Fallas de hardware: las reportan las tareas con sistema_estado_hw() (task_sistema.h);
- * se activan con SALUD_FALLAS_UMBRAL lecturas fallidas seguidas y se borran con una exitosa. */
+/* Fallas de hardware (sistema_estado_hw): se activan con SALUD_FALLAS_UMBRAL lecturas
+ * fallidas seguidas y se borran con la primera buena. */
 #define SALUD_BIT_FALLA_ADC     (1 << 10)
 #define SALUD_BIT_FALLA_DS18B20 (1 << 11)
 #define SALUD_BIT_FALLA_DISPLAY (1 << 12)
 #define SALUD_BIT_ALL           (SALUD_BIT_FALLA_ADC | SALUD_BIT_FALLA_DS18B20 | SALUD_BIT_FALLA_DISPLAY)
 #define SALUD_FALLAS_UMBRAL     3
 
-extern QueueHandle_t g_queue_sensor_display;
-extern QueueHandle_t g_queue_alim_sistema;
-extern QueueHandle_t g_queue_conexion_display;
-extern EventGroupHandle_t g_event_group_sistema;
+/* --- Largos --- */
 
-/* Colas de fan-out hacia task_mqtt (no interfieren con los consumidores de
- * display/system: los productores hacen un xQueueOverwrite adicional). */
-extern QueueHandle_t g_queue_sensor_mqtt;
-extern QueueHandle_t g_queue_alim_mqtt;
-
-/* Fan-out de batería hacia task_display (g_queue_alim_sistema la consume task_sistema). */
-extern QueueHandle_t g_queue_alim_display;
-
-/* Estado del sistema (sistema_estado_t) hacia task_display: buzón que escribe task_sistema. */
-extern QueueHandle_t g_queue_estado_display;
-
-/* Estado y fallas (msg_sistema_t) hacia task_mqtt: buzón que escribe task_sistema. */
-extern QueueHandle_t g_queue_estado_mqtt;
-
-/* Aviso de cambio en los bits de salud (el contenido no importa: el estado está en el event group). */
-extern QueueHandle_t g_queue_salud;
-
-#define SISTEMA_QUEUE_SET_LEN (APP_BUZON_LEN   /* g_queue_alim_sistema */  \
-                            + APP_BUZON_LEN)  /* g_queue_salud */
-
-/* Conjunto de las colas que consume task_sistema. */
-extern QueueSetHandle_t g_set_sistema;
-
-/* Buzón: cola de largo 1 que el productor actualiza con xQueueOverwrite (solo vale el último dato). */
-#define APP_BUZON_LEN 1
+#define APP_BUZON_LEN   1
 #define CALIB_QUEUE_LEN 4
 #define BINARY_SEM_LEN  1
 
-/* Un queue set debe tener como largo la suma de los largos de sus miembros. */
-#define MQTT_QUEUE_SET_LEN (APP_BUZON_LEN   /* g_queue_sensor_mqtt */    \
-                          + APP_BUZON_LEN   /* g_queue_alim_mqtt */    \
-                          + CALIB_QUEUE_LEN   /* g_queue_calib_ack */           \
-                          + APP_BUZON_LEN   /* g_queue_calib_estado_sensor */ \
-                          + APP_BUZON_LEN   /* g_queue_calib_estado_bat */    \
-                          + APP_BUZON_LEN   /* g_queue_estado_mqtt */   \
-                          + BINARY_SEM_LEN)   /* semáforo de conexión de task_mqtt */
+/* El largo de un queue set es la suma de los largos de sus miembros:
+ *   sistema  2 buzones (alim, salud)
+ *   display  4 buzones (sensor, alim, conexion, estado)
+ *   mqtt     5 buzones (sensor, alim, calib_estado_sensor, calib_estado_bat, estado), la cola de
+ *            acks y el semáforo de conexión al broker */
+#define SISTEMA_QUEUE_SET_LEN (2 * APP_BUZON_LEN)
+#define DISPLAY_QUEUE_SET_LEN (4 * APP_BUZON_LEN)
+#define MQTT_QUEUE_SET_LEN    (5 * APP_BUZON_LEN + CALIB_QUEUE_LEN + BINARY_SEM_LEN)
 
-extern QueueHandle_t g_queue_calib_sensor;     /* -> task_sensor */
-extern QueueHandle_t g_queue_calib_bat;     /* -> task_alim */
-extern QueueHandle_t g_queue_calib_ack;
-extern QueueHandle_t g_queue_calib_estado_sensor; /* task_sensor -> task_mqtt (largo 1, overwrite) */
-extern QueueHandle_t g_queue_calib_estado_bat;    /* task_alim -> task_mqtt (largo 1, overwrite) */
+/* --- task_sistema --- */
 
-/* Conjunto de las colas que consume task_mqtt (sensores, batería, acks y estado de calibración). */
-extern QueueSetHandle_t g_set_mqtt;
+extern QueueHandle_t g_queue_alim_sistema; /* msg_alim_t */
+extern QueueHandle_t g_queue_salud;        /* solo avisa: el estado está en el event group */
+extern QueueSetHandle_t g_set_sistema;
 
-#define DISPLAY_QUEUE_SET_LEN (APP_BUZON_LEN   /* g_queue_sensor_display */          \
-                             + APP_BUZON_LEN   /* g_queue_alim_display */  \
-                             + APP_BUZON_LEN   /* g_queue_conexion_display */        \
-                             + APP_BUZON_LEN)  /* g_queue_estado_display */
+/* --- task_display --- */
 
-/* Conjunto de las colas que consume task_display: se crea antes que las tareas porque una
- * cola solo puede agregarse a un set estando vacía. */
+extern QueueHandle_t g_queue_sensor_display;   /* msg_sensor_t */
+extern QueueHandle_t g_queue_alim_display;     /* msg_alim_t */
+extern QueueHandle_t g_queue_conexion_display; /* msg_conexion_t */
+extern QueueHandle_t g_queue_estado_display;   /* sistema_estado_t */
 extern QueueSetHandle_t g_set_display;
 
-#ifdef __cplusplus
-}
-#endif
+/* --- task_mqtt --- */
+
+extern QueueHandle_t g_queue_sensor_mqtt;         /* msg_sensor_t */
+extern QueueHandle_t g_queue_alim_mqtt;           /* msg_alim_t */
+extern QueueHandle_t g_queue_calib_ack;           /* calib_ack_t, de task_sensor y task_alim */
+extern QueueHandle_t g_queue_calib_estado_sensor; /* calib_estado_sensor_t */
+extern QueueHandle_t g_queue_calib_estado_bat;    /* calib_estado_bat_t */
+extern QueueHandle_t g_queue_estado_mqtt;         /* msg_sistema_t */
+extern QueueSetHandle_t g_set_mqtt;
+
+/* --- Comandos de calibración (los despacha task_mqtt) --- */
+
+extern QueueHandle_t g_queue_calib_sensor; /* calib_comando_t -> task_sensor */
+extern QueueHandle_t g_queue_calib_bat;    /* calib_comando_t -> task_alim */
+
+extern EventGroupHandle_t g_event_group_sistema;
 
 #endif /* APP_IPC_H */

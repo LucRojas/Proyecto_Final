@@ -1,9 +1,9 @@
 /**
  * @file srv_dns.c
- * @brief Implementación del servidor DNS del portal cautivo.
+ * @brief DNS del portal cautivo.
  *
  * @author Luciano Rojas
- * @date 2026-11-09
+ * @date 2026-11
  */
 
 #include "srv_dns.h"
@@ -18,34 +18,36 @@
 static const char *TAG = "SRV_DNS";
 
 #define DNS_PUERTO          53
-#define DNS_MAX_LEN       512
+#define DNS_MAX_LEN         512
 #define DNS_CABECERA_LEN    12
-#define DNS_RESPUESTA_LEN    16
-#define DNS_TTL_S         60
-#define DNS_TAREA_STACK    3072
-#define DNS_TAREA_PRIO     4
-#define DNS_RX_TIMEOUT_MS 100  /* cota de la demora de srv_dns_detener() */
-#define DNS_DETENER_PASO_MS  20
+#define DNS_RESPUESTA_LEN   16
+#define DNS_TTL_S           60
+#define DNS_TAREA_STACK     3072
+#define DNS_TAREA_PRIO      4
+#define DNS_RX_TIMEOUT_MS   100 /* cota de la demora de srv_dns_detener() */
+#define DNS_DETENER_PASO_MS 20
 
 static uint32_t s_ip;
 static volatile TaskHandle_t s_tarea = NULL;
 static volatile bool s_activo = false;
 
+/* Convierte la consulta en la respuesta sobre el mismo buffer (RFC 1035).
+ * Devuelve el largo de la respuesta, o -1 si no se responde. */
 static int dns_armar_respuesta(uint8_t *buf, int len)
 {
     if (len < DNS_CABECERA_LEN) {
         return -1;
     }
 
-    uint16_t flags   = (buf[2] << 8) | buf[3];
+    uint16_t flags = (buf[2] << 8) | buf[3];
     uint16_t qdcount = (buf[4] << 8) | buf[5];
-    if ((flags & 0x8000) || qdcount != 1) {
+    if ((flags & 0x8000) || qdcount != 1) { /* QR = 1: es una respuesta, no una consulta */
         return -1;
     }
 
     int pos = DNS_CABECERA_LEN;
     while (pos < len && buf[pos] != 0) {
-        if ((buf[pos] & 0xC0) != 0) {
+        if ((buf[pos] & 0xC0) != 0) { /* nombre comprimido: no aparece en una consulta válida */
             return -1;
         }
         pos += buf[pos] + 1;
@@ -55,16 +57,16 @@ static int dns_armar_respuesta(uint8_t *buf, int len)
         return -1;
     }
 
-    uint16_t qtype  = (buf[pos] << 8) | buf[pos + 1];
+    uint16_t qtype = (buf[pos] << 8) | buf[pos + 1];
     uint16_t qclass = (buf[pos + 2] << 8) | buf[pos + 3];
     int fin = pos + 4;
-    bool respuesta = (qtype == 1 && qclass == 1);
+    bool respuesta = (qtype == 1 && qclass == 1); /* tipo A, clase IN */
 
-    buf[2] = 0x84 | (buf[2] & 0x01);
-    buf[3] = 0x80;
-    buf[6] = 0;
+    buf[2] = 0x84 | (buf[2] & 0x01); /* QR = 1, AA = 1, se conserva RD */
+    buf[3] = 0x80;                   /* RA = 1, RCODE = 0 */
+    buf[6] = 0;                      /* ANCOUNT */
     buf[7] = respuesta ? 1 : 0;
-    memset(&buf[8], 0, 4);
+    memset(&buf[8], 0, 4); /* NSCOUNT y ARCOUNT */
 
     if (!respuesta) {
         return fin;
@@ -73,12 +75,20 @@ static int dns_armar_respuesta(uint8_t *buf, int len)
         return -1;
     }
 
+    /* Registro de respuesta: puntero al nombre de la pregunta, tipo A, clase IN, TTL e IPv4. */
     uint8_t *a = &buf[fin];
-    a[0] = 0xC0; a[1] = DNS_CABECERA_LEN;
-    a[2] = 0x00; a[3] = 0x01;
-    a[4] = 0x00; a[5] = 0x01;
-    a[6] = 0; a[7] = 0; a[8] = 0; a[9] = DNS_TTL_S;
-    a[10] = 0x00; a[11] = 0x04;
+    a[0] = 0xC0;
+    a[1] = DNS_CABECERA_LEN;
+    a[2] = 0x00;
+    a[3] = 0x01;
+    a[4] = 0x00;
+    a[5] = 0x01;
+    a[6] = 0;
+    a[7] = 0;
+    a[8] = 0;
+    a[9] = DNS_TTL_S;
+    a[10] = 0x00;
+    a[11] = 0x04;
     memcpy(&a[12], &s_ip, 4);
 
     return fin + DNS_RESPUESTA_LEN;
@@ -141,7 +151,8 @@ esp_err_t srv_dns_iniciar(uint32_t ip)
 
     s_ip = ip;
     s_activo = true;
-    if (xTaskCreate(dns_tarea, "dns_captive", DNS_TAREA_STACK, NULL, DNS_TAREA_PRIO, (TaskHandle_t *)&s_tarea) != pdPASS) {
+    if (xTaskCreate(dns_tarea, "dns_captive", DNS_TAREA_STACK, NULL, DNS_TAREA_PRIO,
+                    (TaskHandle_t *)&s_tarea) != pdPASS) {
         s_activo = false;
         s_tarea = NULL;
         return ESP_ERR_NO_MEM;

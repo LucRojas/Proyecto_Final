@@ -1,6 +1,9 @@
 /**
  * @file sensor_filtro.c
- * @brief Filtros de acondicionamiento de señal: media recortada y EMA.
+ * @brief Media recortada y filtro pasabajos de primer orden.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #include "sensor_filtro.h"

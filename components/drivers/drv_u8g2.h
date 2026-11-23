@@ -1,47 +1,26 @@
 /**
  * @file drv_u8g2.h
- * @brief HAL de U8G2 para ESP32 sobre drv_i2c.
+ * @brief Callbacks de u8g2 sobre drv_i2c.
  *
- * Callbacks que U8G2 necesita para transferir bytes por I2C y generar retardos.
- * El display no usa pines de control (RESET, CS, DC): solo SDA/SCL del bus compartido.
+ * El display no tiene pines de control (RESET, CS, DC): solo usa el bus I2C compartido.
  *
  * @author Luciano Rojas
- * @date 2025-09
+ * @date 2025-07
  */
 
-#ifndef DRV_U8G2_H_
-#define DRV_U8G2_H_
+#ifndef DRV_U8G2_H
+#define DRV_U8G2_H
 
-// --------------------------------------------------------------------------
-// Includes
-// --------------------------------------------------------------------------
 #include "u8g2.h"
 
-// --------------------------------------------------------------------------
-// Funciones
-// --------------------------------------------------------------------------
 /**
- * @brief Callback de U8G2 para transferencias por I2C.
- *
- * Acumula los bytes de una transferencia y los envía en una sola escritura de drv_i2c.
- *
- * @param u8x8 Puntero a la estructura u8x8_t de U8G2.
- * @param msg Mensaje enviado por la librería U8G2.
- * @param arg_int Argumento entero asociado al mensaje.
- * @param arg_ptr Puntero a datos asociados al mensaje.
- * @return 1 si la operación fue exitosa, 0 si ocurrió un error.
+ * @brief Junta los bytes de una transferencia de u8g2 y los envía en una sola escritura I2C.
  */
 uint8_t drv_u8g2_cb_i2c(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
 
 /**
- * @brief Callback de U8G2 para retardos (no hay GPIO de control que manejar).
- *
- * @param u8x8 Puntero a la estructura u8x8_t de U8G2.
- * @param msg Mensaje enviado por la librería U8G2.
- * @param arg_int Argumento entero asociado al mensaje.
- * @param arg_ptr Puntero a datos asociados al mensaje.
- * @return 1 si el mensaje se atendió, 0 si no corresponde.
+ * @brief Retardos que pide u8g2 (no hay GPIO de control).
  */
 uint8_t drv_u8g2_cb_delay(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
 
-#endif /* DRV_U8G2_H_ */
+#endif /* DRV_U8G2_H */

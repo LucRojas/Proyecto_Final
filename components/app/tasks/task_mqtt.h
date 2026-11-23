@@ -1,30 +1,14 @@
 /**
  * @file task_mqtt.h
- * @brief Tarea de publicación de telemetría por MQTT hacia el dashboard.
+ * @brief Tarea MQTT: telemetría, estado y comandos de calibración.
+ *
+ * @author Luciano Rojas
+ * @date 2026-11
  */
 
 #ifndef TASK_MQTT_H
 #define TASK_MQTT_H
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/**
- * @brief Tarea que publica la telemetría del equipo por MQTT.
- *
- * Espera a que el WiFi esté conectado, levanta el cliente esp-mqtt (con Last
- * Will Testament para el tópico de estado) y publica las mediciones de sensores
- * y de batería que recibe por las colas de fan-out `g_queue_sensor_mqtt` y
- * `g_queue_alim_mqtt`.
- */
 void task_mqtt(void *pvParameters);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* TASK_MQTT_H */
