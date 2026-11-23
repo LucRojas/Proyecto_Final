@@ -38,6 +38,9 @@ typedef enum {
 #define CALIB_BIT_BAT         (1 << 8) /* task_power: medición de calibración */
 #define CALIB_BIT_SENSOR_ALL  (CALIB_BIT_ESPERA | CALIB_BIT_SESION_TEMP | CALIB_BIT_SESION_PH)
 
+/* Conectividad (task_connect): WiFi asociado y con IP. task_mqtt lo espera para arrancar. */
+#define CONNECT_BIT_WIFI      (1 << 9)
+
 extern QueueHandle_t sensor_data_queue;
 extern QueueHandle_t power_event_queue;
 extern QueueHandle_t connect_event_queue;
@@ -50,6 +53,9 @@ extern QueueHandle_t power_event_mqtt_queue;
 
 /* Fan-out de batería hacia task_display (power_event_queue la consume task_system). */
 extern QueueHandle_t power_event_display_queue;
+
+/* Estado del sistema (system_state_t) hacia task_display: buzón que escribe task_system. */
+extern QueueHandle_t system_state_display_queue;
 
 /* Buzón: cola de largo 1 que el productor actualiza con xQueueOverwrite (solo vale el último dato). */
 #define APP_MAILBOX_LEN 1
@@ -72,6 +78,15 @@ extern QueueHandle_t calib_estado_bat_queue;    /* task_power -> task_mqtt (larg
 
 /* Conjunto de las colas que consume task_mqtt (sensores, batería, acks y estado de calibración). */
 extern QueueSetHandle_t mqtt_queue_set;
+
+#define DISPLAY_QUEUE_SET_LEN (APP_MAILBOX_LEN   /* sensor_data_queue */          \
+                             + APP_MAILBOX_LEN   /* power_event_display_queue */  \
+                             + APP_MAILBOX_LEN   /* connect_event_queue */        \
+                             + APP_MAILBOX_LEN)  /* system_state_display_queue */
+
+/* Conjunto de las colas que consume task_display: se crea antes que las tareas porque una
+ * cola solo puede agregarse a un set estando vacía. */
+extern QueueSetHandle_t display_queue_set;
 
 #ifdef __cplusplus
 }

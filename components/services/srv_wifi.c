@@ -39,6 +39,7 @@ static const char *TAG = "SRV_WIFI";
 #define WIFI_INTERVALO_ESCUCHA       3    /* beacons entre escuchas en modem-sleep máximo */
 
 static volatile srv_wifi_estado_t s_estado = SRV_WIFI_DESCONECTADO;
+static srv_wifi_cb_t s_al_cambiar = NULL;
 static int s_reintentos = 0;
 static volatile bool s_seleccion_pendiente = false;
 static volatile bool s_verificar_retorno = false;
@@ -61,6 +62,20 @@ static uint8_t s_cand_visibles = 0; /* las primeras s_cand_visibles aparecieron 
 
 static void wifi_iniciar_ap(void);
 static void wifi_iniciar_sta(void);
+
+/**
+ * @brief Único punto de escritura del estado: avisa al suscriptor si cambió.
+ */
+static void wifi_cambiar_estado(srv_wifi_estado_t nuevo)
+{
+    if (nuevo == s_estado) {
+        return;
+    }
+    s_estado = nuevo;
+    if (s_al_cambiar != NULL) {
+        s_al_cambiar(nuevo);
+    }
+}
 
 static bool wifi_escaneo_iniciar(void)
 {
@@ -146,7 +161,7 @@ static void wifi_probar_candidata(void)
 
     ESP_LOGI(TAG, "Intentando red guardada \"%s\" (%u/%u)", ssid, s_cand_idx + 1, s_cand_n);
     s_reintentos = 0;
-    s_estado = SRV_WIFI_CONECTANDO;
+    wifi_cambiar_estado(SRV_WIFI_CONECTANDO);
     esp_wifi_set_config(WIFI_IF_STA, &sta_config);
     esp_wifi_connect();
 }
@@ -204,7 +219,7 @@ static void wifi_salir_ap(void)
     srv_portal_detener();
     srv_dns_detener();
 
-    s_estado = SRV_WIFI_CONECTANDO;
+    wifi_cambiar_estado(SRV_WIFI_CONECTANDO);
     esp_wifi_stop();
     wifi_iniciar_sta();
 }
@@ -245,7 +260,7 @@ static void wifi_evento_handler(void *arg, esp_event_base_t base, int32_t id, vo
     }
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        s_estado = SRV_WIFI_CONECTANDO;
+        wifi_cambiar_estado(SRV_WIFI_CONECTANDO);
         s_seleccion_pendiente = true;
         if (!wifi_escaneo_iniciar()) {
             wifi_seleccionar_y_conectar();
@@ -274,7 +289,7 @@ static void wifi_evento_handler(void *arg, esp_event_base_t base, int32_t id, vo
         }
         s_reintentos++;
         ESP_LOGI(TAG, "Reintentando conexion STA (%d)", s_reintentos);
-        s_estado = SRV_WIFI_CONECTANDO;
+        wifi_cambiar_estado(SRV_WIFI_CONECTANDO);
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         if (!s_conectado_alguna_vez) {
@@ -282,14 +297,14 @@ static void wifi_evento_handler(void *arg, esp_event_base_t base, int32_t id, vo
         }
         s_reintentos = 0;
         s_conectado_alguna_vez = true;
-        s_estado = SRV_WIFI_CONECTADO;
+        wifi_cambiar_estado(SRV_WIFI_CONECTADO);
         ESP_LOGI(TAG, "Conectado, IP obtenida");
     }
 }
 
 static void wifi_iniciar_ap(void)
 {
-    s_estado = SRV_WIFI_APROVISIONANDO;
+    wifi_cambiar_estado(SRV_WIFI_APROVISIONANDO);
 
     esp_wifi_stop();
 
@@ -316,7 +331,7 @@ static void wifi_iniciar_ap(void)
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "No se pudo iniciar el AP de aprovisionamiento: %s", esp_err_to_name(err));
-        s_estado = SRV_WIFI_DESCONECTADO;
+        wifi_cambiar_estado(SRV_WIFI_DESCONECTADO);
         return;
     }
 
@@ -335,12 +350,13 @@ static void wifi_iniciar_sta(void)
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "No se pudo iniciar la estacion WiFi: %s", esp_err_to_name(err));
-        s_estado = SRV_WIFI_DESCONECTADO;
+        wifi_cambiar_estado(SRV_WIFI_DESCONECTADO);
     }
 }
 
-esp_err_t srv_wifi_iniciar(void)
+esp_err_t srv_wifi_iniciar(srv_wifi_cb_t al_cambiar)
 {
+    s_al_cambiar = al_cambiar;
     s_escaneo_mutex = xSemaphoreCreateMutex();
     if (s_escaneo_mutex == NULL) {
         return ESP_ERR_NO_MEM;

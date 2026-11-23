@@ -32,6 +32,12 @@ typedef enum {
     SRV_WIFI_APROVISIONANDO, /**< Modo AP + portal cautivo activo. */
 } srv_wifi_estado_t;
 
+/**
+ * @brief Aviso de cambio de estado. Se ejecuta en el contexto del event loop de WiFi
+ *        (o de quien llamó a srv_wifi_iniciar): debe ser breve y no bloquear.
+ */
+typedef void (*srv_wifi_cb_t)(srv_wifi_estado_t estado);
+
 #define SRV_WIFI_ESCANEO_MAX 20 /* redes distintas que se conservan del último escaneo */
 
 /**
@@ -48,8 +54,10 @@ typedef struct {
  *
  * Con redes guardadas intenta conectarse como estación (STA), por orden de señal;
  * sin redes, o si ninguna responde, pasa a aprovisionamiento.
+ *
+ * @param al_cambiar Callback de cambio de estado (puede ser NULL).
  */
-esp_err_t srv_wifi_iniciar(void);
+esp_err_t srv_wifi_iniciar(srv_wifi_cb_t al_cambiar);
 
 /**
  * @brief Estado actual (consulta no bloqueante).

@@ -36,6 +36,8 @@ static void system_set_state(system_state_t new_state)
     }
     xEventGroupSetBits(system_state_event_group, bit);
 
+    xQueueOverwrite(system_state_display_queue, &new_state);
+
     current_state = new_state;
     ESP_LOGI(TAG, "Transicion de estado -> %d", new_state);
 }

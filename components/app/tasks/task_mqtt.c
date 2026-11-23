@@ -40,7 +40,6 @@
 #include "msg_power.h"
 #include "msg_calib.h"
 #include "mqtt_json.h"
-#include "srv_wifi.h"
 
 #if !__has_include("mqtt_secretos.h")
 #error "Falta components/app/mqtt_secretos.h: copiar mqtt_secretos.h.ejemplo y completar las credenciales del broker"
@@ -67,13 +66,11 @@
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_ONLINE  "online"
 
-#define MQTT_WIFI_POLL_MS 1000  /* espera de la conexión WiFi antes de arrancar el cliente */
 
 static const char *TAG = "TASK_MQTT";
 
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
-static bool s_client_started;
 static SemaphoreHandle_t s_conn_sem; /* conexión al broker: publicar el estado de calibración */
 
 static calib_estado_sensor_t s_estado_sensor;
@@ -250,26 +247,9 @@ static void mqtt_init_client(void)
     ESP_LOGI(TAG, "Cliente MQTT configurado (%s)", uri);
 }
 
-/**
- * @brief Arranca el cliente MQTT la primera vez que hay WiFi.
- *        Luego el cliente se reconecta solo ante cortes de la red.
- */
-static void mqtt_link_service(void)
-{
-    if (s_client_started || srv_wifi_estado() != SRV_WIFI_CONECTADO) {
-        return;
-    }
-    esp_mqtt_client_start(s_client);
-    s_client_started = true;
-}
-
 static void mqtt_run(void)
 {
-    mqtt_link_service();
-
-    /* Hasta arrancar el cliente se consulta el WiFi; luego solo se espera a las colas. */
-    TickType_t timeout = s_client_started ? portMAX_DELAY : pdMS_TO_TICKS(MQTT_WIFI_POLL_MS);
-    QueueSetMemberHandle_t member = xQueueSelectFromSet(mqtt_queue_set, timeout);
+    QueueSetMemberHandle_t member = xQueueSelectFromSet(mqtt_queue_set, portMAX_DELAY);
 
     if (member == sensor_data_mqtt_queue) {
         sensor_data_t sensors;
@@ -312,6 +292,11 @@ void task_mqtt(void *pvParameters)
         vTaskDelete(NULL);
         return;
     }
+
+    /* El cliente arranca con la primera conexión WiFi; después se reconecta solo ante cortes
+     * de la red. Mientras tanto las colas retienen el último dato (buzones). */
+    xEventGroupWaitBits(system_state_event_group, CONNECT_BIT_WIFI, pdFALSE, pdTRUE, portMAX_DELAY);
+    esp_mqtt_client_start(s_client);
 
     while (1) {
         mqtt_run();

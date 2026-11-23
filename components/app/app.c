@@ -47,6 +47,7 @@ EventGroupHandle_t system_state_event_group;
 QueueHandle_t sensor_data_mqtt_queue;
 QueueHandle_t power_event_mqtt_queue;
 QueueHandle_t power_event_display_queue;
+QueueHandle_t system_state_display_queue;
 
 QueueHandle_t calib_cmd_queue;
 QueueHandle_t calib_bat_queue;
@@ -55,6 +56,7 @@ QueueHandle_t calib_estado_sensor_queue;
 QueueHandle_t calib_estado_bat_queue;
 
 QueueSetHandle_t mqtt_queue_set;
+QueueSetHandle_t display_queue_set;
 
 static void app_nvs_init(void)
 {
@@ -113,6 +115,7 @@ void app_init(void)
     sensor_data_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(sensor_data_t), "sensor_data_mqtt_queue");
     power_event_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_mqtt_queue");
     power_event_display_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_display_queue");
+    system_state_display_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(system_state_t), "system_state_display_queue");
 
     calib_cmd_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_cmd_queue");
     calib_bat_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_bat_queue");
@@ -129,6 +132,14 @@ void app_init(void)
                 xQueueAddToSet(calib_estado_sensor_queue, mqtt_queue_set) == pdPASS &&
                 xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set) == pdPASS,
                 "mqtt_queue_set (miembros)");
+
+    display_queue_set = xQueueCreateSet(DISPLAY_QUEUE_SET_LEN);
+    app_require(display_queue_set != NULL, "display_queue_set");
+    app_require(xQueueAddToSet(sensor_data_queue, display_queue_set) == pdPASS &&
+                xQueueAddToSet(power_event_display_queue, display_queue_set) == pdPASS &&
+                xQueueAddToSet(connect_event_queue, display_queue_set) == pdPASS &&
+                xQueueAddToSet(system_state_display_queue, display_queue_set) == pdPASS,
+                "display_queue_set (miembros)");
 
     app_task_create(task_system, "task_system", TASK_SYSTEM_STACK, TASK_SYSTEM_PRIO);
     app_task_create(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO);

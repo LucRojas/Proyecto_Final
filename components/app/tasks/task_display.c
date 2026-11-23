@@ -1,6 +1,10 @@
 /**
  * @file task_display.c
  * @brief Tarea de administración del display OLED.
+ *
+ * Espera en display_queue_set (sensores, batería, conectividad y estado del sistema) y
+ * redibuja solo cuando algo cambió. El timeout se usa únicamente mientras hay una
+ * animación (pantalla de inicio o carga de batería); el resto del tiempo queda bloqueada.
  */
 
 #include "task_display.h"
@@ -14,7 +18,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TASK_DISPLAY_RX_TIMEOUT_MS     200
 #define TASK_DISPLAY_SPLASH_STEP_MS    80
 #define TASK_DISPLAY_SPLASH_MIN_MS     3000 /* duración mínima de la pantalla de inicio */
 #define TASK_DISPLAY_CHARGE_STEP_MS    500
@@ -72,6 +75,7 @@ static connect_event_t conn;
 static bool have_sensor;
 static bool have_power;
 static bool have_conn;
+static system_state_t sys_state = SYSTEM_STATE_ACTIVO;
 static TickType_t splash_start;
 static uint8_t charge_step;
 
@@ -195,9 +199,9 @@ static void display_charge_advance(void)
     }
 }
 
-static void display_draw_state_tag(EventBits_t bits)
+static void display_draw_state_tag(void)
 {
-    if (!(bits & SYSTEM_STATE_BIT_BAT_BAJA)) {
+    if (sys_state != SYSTEM_STATE_BAT_BAJA) {
         return;
     }
 
@@ -230,12 +234,12 @@ static void display_draw_tile(int16_t x, int16_t y, const char *label, const cha
     display_text_centered(txt, x + DISPLAY_TILE_W / 2, y + DISPLAY_VALUE_DY);
 }
 
-static void display_draw_main(EventBits_t bits)
+static void display_draw_main(void)
 {
     u8g2_ClearBuffer(u8g2);
 
     display_draw_wifi();
-    display_draw_state_tag(bits);
+    display_draw_state_tag();
     display_draw_battery();
 
     u8g2_DrawHLine(u8g2, 0, DISPLAY_BAR_SEP_Y, DISPLAY_W);
@@ -271,45 +275,62 @@ static void display_draw_error(void)
     drv_oled_actualizar();
 }
 
-static bool display_poll(TickType_t timeout)
+/**
+ * @brief Recibe el mensaje del miembro del set que se activó.
+ * @return true si cambió algo que se muestra.
+ */
+static bool display_recibir(QueueSetMemberHandle_t miembro)
 {
-    bool changed = false;
-    sensor_data_t s;
-    power_event_t p;
-    connect_event_t c;
+    if (miembro == sensor_data_queue) {
+        if (xQueueReceive(sensor_data_queue, &sensor, 0) == pdTRUE) {
+            have_sensor = true;
+            return true;
+        }
+    } else if (miembro == power_event_display_queue) {
+        if (xQueueReceive(power_event_display_queue, &power, 0) == pdTRUE) {
+            have_power = true;
+            return true;
+        }
+    } else if (miembro == connect_event_queue) {
+        connect_event_t c;
+        if (xQueueReceive(connect_event_queue, &c, 0) == pdTRUE) {
+            bool changed = !have_conn || c.conectado != conn.conectado ||
+                           c.aprovisionando != conn.aprovisionando || c.senal != conn.senal;
+            conn = c;
+            have_conn = true;
+            return changed;
+        }
+    } else if (miembro == system_state_display_queue) {
+        system_state_t st;
+        if (xQueueReceive(system_state_display_queue, &st, 0) == pdTRUE) {
+            bool changed = st != sys_state;
+            sys_state = st;
+            return changed;
+        }
+    }
+    return false;
+}
 
-    if (xQueueReceive(sensor_data_queue, &s, timeout) == pdTRUE) {
-        sensor = s;
-        have_sensor = true;
-        changed = true;
+/**
+ * @brief Tiempo máximo de bloqueo: el paso de la animación activa, o indefinido si no hay.
+ */
+static TickType_t display_espera(void)
+{
+    if (state == DISPLAY_STATE_SIN_DATOS) {
+        return pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_STEP_MS);
     }
-    if (xQueueReceive(power_event_display_queue, &p, 0) == pdTRUE) {
-        power = p;
-        have_power = true;
-        changed = true;
+    if (state == DISPLAY_STATE_ACTUALIZAR && display_charging()) {
+        return pdMS_TO_TICKS(TASK_DISPLAY_CHARGE_STEP_MS);
     }
-    if (xQueueReceive(connect_event_queue, &c, 0) == pdTRUE) {
-        changed |= !have_conn || c.conectado != conn.conectado || c.aprovisionando != conn.aprovisionando ||
-                   c.senal != conn.senal;
-        conn = c;
-        have_conn = true;
-    }
-    return changed;
+    return portMAX_DELAY;
 }
 
 static void display_run(void)
 {
-    static EventBits_t last_bits;
-
-    TickType_t timeout = pdMS_TO_TICKS(state == DISPLAY_STATE_SIN_DATOS ? TASK_DISPLAY_SPLASH_STEP_MS
-                                                                        : TASK_DISPLAY_RX_TIMEOUT_MS);
-    bool changed = display_poll(timeout);
-    EventBits_t bits = xEventGroupGetBits(system_state_event_group) & SYSTEM_STATE_BIT_ALL;
-    changed |= bits != last_bits;
-    last_bits = bits;
+    bool changed = display_recibir(xQueueSelectFromSet(display_queue_set, display_espera()));
 
     display_state_t prev = state;
-    if (bits & SYSTEM_STATE_BIT_ERROR) {
+    if (sys_state == SYSTEM_STATE_ERROR) {
         state = DISPLAY_STATE_ERROR;
     } else if (have_sensor &&
                xTaskGetTickCount() - splash_start >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_MIN_MS)) {
@@ -348,7 +369,7 @@ static void display_run(void)
         case DISPLAY_STATE_SIN_DATOS:
             break;
         case DISPLAY_STATE_ACTUALIZAR:
-            display_draw_main(bits);
+            display_draw_main();
             break;
         case DISPLAY_STATE_ERROR:
             if (prev != DISPLAY_STATE_ERROR) {
