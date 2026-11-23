@@ -12,7 +12,8 @@
 #include "drv_flash.h"
 #include "esp_partition.h"
 #include "esp_log.h"
-#include <inttypes.h> 
+#include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SECTOR_SIZE 4096
@@ -38,6 +39,9 @@ esp_err_t drv_flash_write(uint32_t offset, const void *data, size_t len) {
     // Calcular inicio del sector
     uint32_t sector_start = offset & ~(SECTOR_SIZE - 1);
     size_t sector_offset = offset - sector_start;
+    if (sector_offset + len > SECTOR_SIZE) {
+        return ESP_ERR_INVALID_SIZE; /* la escritura no puede cruzar el límite de sector */
+    }
 
     // Leer sector completo a RAM
     uint8_t *sector_buf = malloc(SECTOR_SIZE);

@@ -19,6 +19,8 @@
 #include "task_connect.h"
 #include "task_mqtt.h"
 
+#include <stdlib.h>
+
 #define TASK_SYSTEM_STACK  4096
 #define TASK_SYSTEM_PRIO   6
 #define TASK_SENSOR_STACK  4096
@@ -63,6 +65,29 @@ static void app_nvs_init(void)
     }
 }
 
+/**
+ * @brief Sin un recurso de IPC o una tarea el firmware no puede operar: se reinicia el equipo.
+ */
+static void app_require(bool ok, const char *recurso)
+{
+    if (!ok) {
+        ESP_LOGE(TAG, "No se pudo crear %s (memoria insuficiente)", recurso);
+        abort();
+    }
+}
+
+static QueueHandle_t app_queue_create(UBaseType_t len, UBaseType_t item_size, const char *nombre)
+{
+    QueueHandle_t q = xQueueCreate(len, item_size);
+    app_require(q != NULL, nombre);
+    return q;
+}
+
+static void app_task_create(TaskFunction_t fn, const char *nombre, uint32_t stack, UBaseType_t prio)
+{
+    app_require(xTaskCreate(fn, nombre, stack, NULL, prio, NULL) == pdPASS, nombre);
+}
+
 void app_init(void)
 {
     app_nvs_init();
@@ -70,37 +95,43 @@ void app_init(void)
     if (drv_power_init() != ESP_OK) {
         ESP_LOGE(TAG, "Error al inicializar los GPIO de alimentacion");
     }
-    drv_i2c_init();
+    if (drv_i2c_init() != ESP_OK) {
+        ESP_LOGE(TAG, "Bus I2C no inicializado: ADS1115 y display sin acceso");
+    }
     if (drv_ads1115_init() != ESP_OK) {
         ESP_LOGE(TAG, "ADS1115 no inicializado: sensores analogicos y bateria sin lectura");
     }
 
-    sensor_data_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(sensor_data_t));
-    power_event_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
-    connect_event_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(connect_event_t));
+    sensor_data_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(sensor_data_t), "sensor_data_queue");
+    power_event_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_queue");
+    connect_event_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(connect_event_t), "connect_event_queue");
     system_state_event_group = xEventGroupCreate();
+    app_require(system_state_event_group != NULL, "system_state_event_group");
 
-    sensor_data_mqtt_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(sensor_data_t));
-    power_event_mqtt_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
-    power_event_display_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(power_event_t));
+    sensor_data_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(sensor_data_t), "sensor_data_mqtt_queue");
+    power_event_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_mqtt_queue");
+    power_event_display_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_display_queue");
 
-    calib_cmd_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
-    calib_bat_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_cmd_t));
-    calib_ack_queue = xQueueCreate(CALIB_QUEUE_LEN, sizeof(calib_ack_t));
-    calib_estado_sensor_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(calib_estado_sensor_t));
-    calib_estado_bat_queue = xQueueCreate(APP_MAILBOX_LEN, sizeof(calib_estado_bat_t));
+    calib_cmd_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_cmd_queue");
+    calib_bat_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_bat_queue");
+    calib_ack_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_ack_t), "calib_ack_queue");
+    calib_estado_sensor_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(calib_estado_sensor_t),
+                                                 "calib_estado_sensor_queue");
+    calib_estado_bat_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(calib_estado_bat_t), "calib_estado_bat_queue");
 
     mqtt_queue_set = xQueueCreateSet(MQTT_QUEUE_SET_LEN);
-    xQueueAddToSet(sensor_data_mqtt_queue, mqtt_queue_set);
-    xQueueAddToSet(power_event_mqtt_queue, mqtt_queue_set);
-    xQueueAddToSet(calib_ack_queue, mqtt_queue_set);
-    xQueueAddToSet(calib_estado_sensor_queue, mqtt_queue_set);
-    xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set);
+    app_require(mqtt_queue_set != NULL, "mqtt_queue_set");
+    app_require(xQueueAddToSet(sensor_data_mqtt_queue, mqtt_queue_set) == pdPASS &&
+                xQueueAddToSet(power_event_mqtt_queue, mqtt_queue_set) == pdPASS &&
+                xQueueAddToSet(calib_ack_queue, mqtt_queue_set) == pdPASS &&
+                xQueueAddToSet(calib_estado_sensor_queue, mqtt_queue_set) == pdPASS &&
+                xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set) == pdPASS,
+                "mqtt_queue_set (miembros)");
 
-    xTaskCreate(task_system, "task_system", TASK_SYSTEM_STACK, NULL, TASK_SYSTEM_PRIO, NULL);
-    xTaskCreate(task_sensor, "task_sensor", TASK_SENSOR_STACK, NULL, TASK_SENSOR_PRIO, NULL);
-    xTaskCreate(task_display, "task_display", TASK_DISPLAY_STACK, NULL, TASK_DISPLAY_PRIO, NULL);
-    xTaskCreate(task_power, "task_power", TASK_POWER_STACK, NULL, TASK_POWER_PRIO, NULL);
-    xTaskCreate(task_connect, "task_connect", TASK_CONNECT_STACK, NULL, TASK_CONNECT_PRIO, NULL);
-    xTaskCreate(task_mqtt, "task_mqtt", TASK_MQTT_STACK, NULL, TASK_MQTT_PRIO, NULL);
+    app_task_create(task_system, "task_system", TASK_SYSTEM_STACK, TASK_SYSTEM_PRIO);
+    app_task_create(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO);
+    app_task_create(task_display, "task_display", TASK_DISPLAY_STACK, TASK_DISPLAY_PRIO);
+    app_task_create(task_power, "task_power", TASK_POWER_STACK, TASK_POWER_PRIO);
+    app_task_create(task_connect, "task_connect", TASK_CONNECT_STACK, TASK_CONNECT_PRIO);
+    app_task_create(task_mqtt, "task_mqtt", TASK_MQTT_STACK, TASK_MQTT_PRIO);
 }

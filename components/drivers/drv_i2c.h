@@ -72,6 +72,14 @@ esp_err_t drv_i2c_read(uint8_t addr, uint8_t *data, size_t len);
 esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t len);
 
 /**
+ * @brief Verifica que un dispositivo responda (ACK) en la dirección indicada.
+ *
+ * @param addr Dirección de 7 bits del dispositivo.
+ * @return esp_err_t ESP_OK si respondió, ESP_ERR_NOT_FOUND si no hubo ACK.
+ */
+esp_err_t drv_i2c_probe(uint8_t addr);
+
+/**
  * @brief Task de inicializacion i2c.
  * 
  * @param pvParameters Parámetros de la tarea.

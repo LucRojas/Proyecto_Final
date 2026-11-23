@@ -18,7 +18,6 @@
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include "drv_dns.h"
-#include "nvs_flash.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -286,14 +285,16 @@ static void wifi_scan_done(void)
 
 static void wifi_try_candidate(void)
 {
-    const wifi_net_t *net = &s_nets[s_cand[s_cand_idx]];
-
     wifi_config_t sta_config = { 0 };
+    xSemaphoreTake(s_nets_mutex, portMAX_DELAY);
+    const wifi_net_t *net = &s_nets[s_cand[s_cand_idx]];
     strlcpy((char *)sta_config.sta.ssid, net->ssid, sizeof(sta_config.sta.ssid));
     strlcpy((char *)sta_config.sta.password, net->pass, sizeof(sta_config.sta.password));
+    xSemaphoreGive(s_nets_mutex);
     sta_config.sta.listen_interval = WIFI_LISTEN_INTERVAL;
 
-    ESP_LOGI(TAG, "Intentando red guardada \"%s\" (%u/%u)", net->ssid, s_cand_idx + 1, s_cand_count);
+    ESP_LOGI(TAG, "Intentando red guardada \"%s\" (%u/%u)", (const char *)sta_config.sta.ssid,
+             s_cand_idx + 1, s_cand_count);
     s_retry_count = 0;
     s_status = DRV_WIFI_STATUS_CONECTANDO;
     esp_wifi_set_config(WIFI_IF_STA, &sta_config);
@@ -308,6 +309,7 @@ static void wifi_select_and_connect(void)
     bool used[WIFI_MAX_SAVED] = { 0 };
 
     xSemaphoreTake(s_scan_mutex, portMAX_DELAY);
+    xSemaphoreTake(s_nets_mutex, portMAX_DELAY);
     for (uint8_t i = 0; i < s_scan_count; i++) {
         int idx = wifi_nets_find(s_scan_aps[i].ssid);
         if (idx >= 0 && !used[idx]) {
@@ -315,7 +317,6 @@ static void wifi_select_and_connect(void)
             s_cand[s_cand_count++] = idx;
         }
     }
-    xSemaphoreGive(s_scan_mutex);
     s_cand_seen = s_cand_count;
 
     for (uint8_t i = 0; i < s_nets_count; i++) {
@@ -323,6 +324,8 @@ static void wifi_select_and_connect(void)
             s_cand[s_cand_count++] = i;
         }
     }
+    xSemaphoreGive(s_nets_mutex);
+    xSemaphoreGive(s_scan_mutex);
 
     if (s_cand_count == 0) {
         wifi_start_ap();
@@ -702,12 +705,22 @@ static void wifi_start_ap(void)
         },
     };
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
-    ESP_ERROR_CHECK(esp_wifi_start());
-
     esp_netif_ip_info_t ip_info;
-    ESP_ERROR_CHECK(esp_netif_get_ip_info(s_ap_netif, &ip_info));
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_config(WIFI_IF_AP, &ap_config);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_start();
+    }
+    if (err == ESP_OK) {
+        err = esp_netif_get_ip_info(s_ap_netif, &ip_info);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo iniciar el AP de aprovisionamiento: %s", esp_err_to_name(err));
+        s_status = DRV_WIFI_STATUS_DESCONECTADO;
+        return;
+    }
     snprintf(s_portal_url, sizeof(s_portal_url), "http://" IPSTR "/", IP2STR(&ip_info.ip));
 
     ESP_LOGI(TAG, "Modo aprovisionamiento activo, AP=\"%s\", portal=%s", WIFI_AP_SSID, s_portal_url);
@@ -719,24 +732,18 @@ static void wifi_start_ap(void)
 
 static void wifi_start_sta(void)
 {
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK) {
+        err = esp_wifi_start();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo iniciar la estacion WiFi: %s", esp_err_to_name(err));
+        s_status = DRV_WIFI_STATUS_DESCONECTADO;
+    }
 }
 
 esp_err_t drv_wifi_init(void)
 {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(ret);
-
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
-    s_ap_netif = esp_netif_create_default_wifi_ap();
-
     s_scan_mutex = xSemaphoreCreateMutex();
     s_nets_mutex = xSemaphoreCreateMutex();
     if (s_scan_mutex == NULL || s_nets_mutex == NULL) {
@@ -747,15 +754,32 @@ esp_err_t drv_wifi_init(void)
         .callback = wifi_return_timer_cb,
         .name = "wifi_ap_return",
     };
-    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_return_timer));
-
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+
+    esp_err_t err = esp_netif_init();
+    if (err == ESP_OK) {
+        err = esp_event_loop_create_default();
+    }
+    if (err == ESP_OK) {
+        esp_netif_create_default_wifi_sta();
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        err = esp_timer_create(&timer_args, &s_return_timer);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_init(&cfg);
+    }
+    if (err == ESP_OK) {
+        err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL);
+    }
+    if (err == ESP_OK) {
+        err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Error al inicializar el stack WiFi: %s", esp_err_to_name(err));
+        return err;
+    }
     s_initialized = true;
     esp_wifi_set_ps(s_low_power ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
-
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
 
     wifi_nets_load();
     if (s_nets_count > 0) {

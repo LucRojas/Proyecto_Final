@@ -24,6 +24,8 @@ static const char *TAG = "DRV_DNS";
 #define DNS_TTL_S         60
 #define DNS_TASK_STACK    3072
 #define DNS_TASK_PRIO     4
+#define DNS_RX_TIMEOUT_MS 100  /* cota de la demora de drv_dns_stop() */
+#define DNS_STOP_POLL_MS  20
 
 static uint32_t s_ip_addr;
 static volatile TaskHandle_t s_task = NULL;
@@ -97,7 +99,7 @@ static void dns_task(void *arg)
         .sin_port = htons(DNS_PORT),
         .sin_addr.s_addr = htonl(INADDR_ANY),
     };
-    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+    struct timeval tv = { .tv_sec = 0, .tv_usec = DNS_RX_TIMEOUT_MS * 1000 };
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
@@ -150,7 +152,7 @@ esp_err_t drv_dns_start(uint32_t ip_addr)
 void drv_dns_stop(void)
 {
     s_running = false;
-    for (int i = 0; i < 30 && s_task != NULL; i++) {
-        vTaskDelay(pdMS_TO_TICKS(50));
+    for (int i = 0; i < 2 * DNS_RX_TIMEOUT_MS / DNS_STOP_POLL_MS && s_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(DNS_STOP_POLL_MS));
     }
 }

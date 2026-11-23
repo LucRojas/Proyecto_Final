@@ -19,7 +19,6 @@
 #include "u8g2.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
-#include "driver/i2c.h"
 #include "freertos/FreeRTOS.h"
 
 // --------------------------------------------------------------------------

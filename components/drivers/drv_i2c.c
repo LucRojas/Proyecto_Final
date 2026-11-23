@@ -127,6 +127,16 @@ esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t le
     return drv_i2c_xfer(addr, &reg, 1, data, len);
 }
 
+esp_err_t drv_i2c_probe(uint8_t addr)
+{
+    if (i2c_bus_handle == NULL || i2c_mutex == NULL) return ESP_FAIL;
+
+    xSemaphoreTake(i2c_mutex, portMAX_DELAY);
+    esp_err_t ret = i2c_master_probe(i2c_bus_handle, addr, I2C_MASTER_TIMEOUT_MS);
+    xSemaphoreGive(i2c_mutex);
+    return ret;
+}
+
 void task_drv_i2c_init(void* pvParameters){
     drv_i2c_init();
     vTaskDelete(NULL);

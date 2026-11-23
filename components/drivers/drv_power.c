@@ -24,6 +24,9 @@ static void power_vcc_isr(void *arg)
     (void)arg;
     /* Nivel: se deshabilita para que no se vuelva a disparar mientras el nivel persiste. */
     gpio_intr_disable(DRV_POWER_GPIO_VCC_DET);
+    /* Falla segura: ante cualquier cambio de fuente el cargador se apaga de inmediato (a batería
+     * CHRG_EN en alto levanta el gate de Q2); la tarea lo rehabilita tras el antirrebote. */
+    gpio_set_level(DRV_POWER_GPIO_CHRG_EN, 0);
     if (s_vcc_cb != NULL) {
         s_vcc_cb();
     }

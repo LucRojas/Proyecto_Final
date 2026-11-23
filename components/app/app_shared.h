@@ -205,6 +205,14 @@ typedef enum {
 #define SYSTEM_ALIM_BIT_BATERIA (1 << 4)
 #define SYSTEM_ALIM_BIT_ALL     (SYSTEM_ALIM_BIT_EXTERNA | SYSTEM_ALIM_BIT_BATERIA)
 
+/* Calibración en curso. Cada bit lo pone la tarea dueña del estado y lo consulta la otra
+ * antes de empezar un punto: se calibra un sensor a la vez. */
+#define CALIB_BIT_ESPERA      (1 << 5) /* task_sensor: espera de estabilidad */
+#define CALIB_BIT_SESION_TEMP (1 << 6) /* task_sensor: sesión de temperatura abierta */
+#define CALIB_BIT_SESION_PH   (1 << 7) /* task_sensor: sesión de pH abierta */
+#define CALIB_BIT_BAT         (1 << 8) /* task_power: medición de calibración */
+#define CALIB_BIT_SENSOR_ALL  (CALIB_BIT_ESPERA | CALIB_BIT_SESION_TEMP | CALIB_BIT_SESION_PH)
+
 extern QueueHandle_t sensor_data_queue;
 extern QueueHandle_t power_event_queue;
 extern QueueHandle_t connect_event_queue;

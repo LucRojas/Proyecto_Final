@@ -724,7 +724,9 @@ static void sensor_send_ack(calib_ack_t *ack, calib_err_t err)
     ESP_LOGI(TAG, "Calibracion sensor=%d accion=%d punto=%d ref=%.2f -> %s err=%d valor=%.4f",
              ack->cmd.sensor, ack->cmd.action, ack->cmd.point, ack->cmd.ref,
              ack->esperando ? "esperando" : "final", err, ack->value);
-    xQueueSend(calib_ack_queue, ack, 0);
+    if (xQueueSend(calib_ack_queue, ack, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Cola de respuestas de calibracion llena, respuesta descartada");
+    }
 }
 
 static void sensor_send_result(const calib_cmd_t *cmd, calib_err_t err)
@@ -752,6 +754,24 @@ static void cal_espera_abort(calib_err_t err)
 static uint16_t cal_sesion_huella(void)
 {
     return sesion.abierta ? (uint16_t)(0x100 | sesion.puntos) : 0;
+}
+
+/**
+ * @brief Refleja la espera y la sesión en el event group (las consulta task_power).
+ */
+static void cal_sync_bits(void)
+{
+    EventBits_t bits = 0;
+    if (espera.activa) {
+        bits |= CALIB_BIT_ESPERA;
+    }
+    if (sesion.abierta) {
+        bits |= (sesion.sensor == CALIB_SENSOR_TEMP) ? CALIB_BIT_SESION_TEMP : CALIB_BIT_SESION_PH;
+    }
+    xEventGroupClearBits(system_state_event_group, CALIB_BIT_SENSOR_ALL & ~bits);
+    if (bits != 0) {
+        xEventGroupSetBits(system_state_event_group, bits);
+    }
 }
 
 static void cal_sesion_discard(calib_sensor_t sensor)
@@ -871,7 +891,7 @@ static void cal_sesion_check_expiry(void)
  */
 static calib_err_t cal_point_precheck(const calib_cmd_t *cmd)
 {
-    if (espera.activa) {
+    if (espera.activa || (xEventGroupGetBits(system_state_event_group) & CALIB_BIT_BAT)) {
         return CALIB_ERR_OCUPADO;
     }
     if (sesion.abierta && sesion.sensor != cmd->sensor) {
@@ -1002,12 +1022,6 @@ static void sensor_init(void)
 static void sensor_state_idle(void)
 {
     vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TASK_SENSOR_PERIOD_MS));
-
-    EventBits_t bits = xEventGroupGetBits(system_state_event_group);
-    if (bits & SYSTEM_STATE_BIT_ERROR) {
-        sensor_reject_calib();
-        return;
-    }
     state = SENSOR_STATE_MEDIR;
 }
 
@@ -1044,14 +1058,19 @@ static void sensor_state_procesar(void)
 
     temp_comp_c = working.valid_temp ? working.temperatura_c : SENSOR_TEMP_REF_C;
 
-    /* Antes de los comandos: una espera que empieza en este ciclo toma lecturas desde el próximo. */
-    cal_espera_update();
-    cal_sesion_check_expiry();
-
-    calib_cmd_t cmd;
-    while (xQueueReceive(calib_cmd_queue, &cmd, 0) == pdTRUE) {
-        sensor_process_calib(&cmd);
+    /* En ERROR se sigue midiendo (validez por sensor) pero no se calibra. Antes de los
+     * comandos: una espera que empieza en este ciclo toma lecturas desde el próximo. */
+    if (xEventGroupGetBits(system_state_event_group) & SYSTEM_STATE_BIT_ERROR) {
+        sensor_reject_calib();
+    } else {
+        cal_espera_update();
+        calib_cmd_t cmd;
+        while (xQueueReceive(calib_cmd_queue, &cmd, 0) == pdTRUE) {
+            sensor_process_calib(&cmd);
+        }
     }
+    cal_sesion_check_expiry();
+    cal_sync_bits();
 
     working.valid_ph = ch_ph.ok;
     working.valid_tds = ch_tds.ok;

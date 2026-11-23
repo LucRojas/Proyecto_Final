@@ -309,6 +309,24 @@ static calib_err_t power_cal_reset(void)
     return CALIB_ERR_NONE;
 }
 
+/**
+ * @brief Un sensor a la vez: no se calibra la batería con una calibración de task_sensor en curso.
+ */
+static calib_err_t power_cal_bloqueo(void)
+{
+    EventBits_t bits = xEventGroupGetBits(system_state_event_group);
+    if (bits & CALIB_BIT_ESPERA) {
+        return CALIB_ERR_OCUPADO;
+    }
+    if (bits & CALIB_BIT_SESION_TEMP) {
+        return CALIB_ERR_SESION_TEMP;
+    }
+    if (bits & CALIB_BIT_SESION_PH) {
+        return CALIB_ERR_SESION_PH;
+    }
+    return CALIB_ERR_NONE;
+}
+
 static void power_calibrate(const calib_cmd_t *cmd)
 {
     calib_ack_t ack;
@@ -317,13 +335,20 @@ static void power_calibrate(const calib_cmd_t *cmd)
     if (cmd->action == CALIB_ACTION_RESET) {
         ack.err = power_cal_reset();
     } else {
-        ack.err = power_cal_point(cmd->ref, &ack);
+        ack.err = power_cal_bloqueo();
+        if (ack.err == CALIB_ERR_NONE) {
+            xEventGroupSetBits(system_state_event_group, CALIB_BIT_BAT);
+            ack.err = power_cal_point(cmd->ref, &ack);
+            xEventGroupClearBits(system_state_event_group, CALIB_BIT_BAT);
+        }
     }
     ack.ok = (ack.err == CALIB_ERR_NONE);
 
     ESP_LOGI(TAG, "Calibracion bateria accion=%d ref=%.3f V -> err=%d factor=%.4f",
              cmd->action, cmd->ref, ack.err, ack.value);
-    xQueueSend(calib_ack_queue, &ack, 0);
+    if (xQueueSend(calib_ack_queue, &ack, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Cola de respuestas de calibracion llena, respuesta descartada");
+    }
     if (ack.ok || cmd->action == CALIB_ACTION_RESET) {
         power_send_estado();
     }

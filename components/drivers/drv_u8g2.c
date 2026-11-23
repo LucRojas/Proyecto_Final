@@ -114,7 +114,8 @@ uint8_t u8g2_esp32_gpio_and_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int,
             break;
 
         case U8X8_MSG_DELAY_MILLI:
-            vTaskDelay(arg_int / portTICK_PERIOD_MS);
+            /* Redondeo hacia arriba + 1 tick: garantiza al menos arg_int ms con tick de 10 ms. */
+            vTaskDelay((arg_int + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS + 1);
             break;
     }
 

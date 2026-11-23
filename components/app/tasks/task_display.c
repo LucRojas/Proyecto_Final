@@ -103,19 +103,20 @@ static void display_draw_splash(uint8_t angle)
     drv_ssd1306_update();
 }
 
-static void display_init(void)
+static bool display_init(void)
 {
     state = DISPLAY_STATE_SIN_DATOS;
 
     u8g2 = drv_ssd1306_init();
     if (u8g2 == NULL) {
-        ESP_LOGE(TAG, "Error al inicializar el display");
-        return;
+        ESP_LOGE(TAG, "Error al inicializar el display: la tarea finaliza");
+        return false;
     }
 
     u8g2_SetFontMode(u8g2, 1);
     display_draw_splash(0);
     splash_start = xTaskGetTickCount();
+    return true;
 }
 
 static void display_draw_wifi(void)
@@ -297,10 +298,6 @@ static void display_run(void)
 {
     static EventBits_t last_bits;
 
-    if (u8g2 == NULL) {
-        return;
-    }
-
     TickType_t timeout = pdMS_TO_TICKS(state == DISPLAY_STATE_SIN_DATOS ? TASK_DISPLAY_SPLASH_STEP_MS
                                                                         : TASK_DISPLAY_RX_TIMEOUT_MS);
     bool changed = display_poll(timeout);
@@ -360,7 +357,10 @@ static void display_run(void)
 
 void task_display(void *pvParameters)
 {
-    display_init();
+    if (!display_init()) {
+        vTaskDelete(NULL);
+        return;
+    }
 
     while (1) {
         display_run();

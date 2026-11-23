@@ -51,7 +51,8 @@ void drv_power_charger_enable(bool enable);
 /**
  * @brief Instala la interrupción de VCC_DET y la habilita como fuente de despertar
  *        del light-sleep. La interrupción es por nivel y se dispara una sola vez:
- *        luego de atenderla se debe llamar a drv_power_vcc_irq_arm().
+ *        luego de atenderla se debe llamar a drv_power_vcc_irq_arm(). La ISR deja
+ *        CHRG_EN en bajo antes de invocar el callback.
  */
 esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb);
 

@@ -43,7 +43,7 @@ typedef enum {
 // Funciones
 // --------------------------------------------------------------------------
 /**
- * @brief Inicializa NVS, netif y el stack WiFi, y arranca la conexión.
+ * @brief Inicializa netif y el stack WiFi, y arranca la conexión (la NVS debe estar inicializada).
  *
  * Si hay credenciales guardadas intenta conectarse como estación (STA).
  * Si no las hay, o se agotan los reintentos, levanta un Access Point de

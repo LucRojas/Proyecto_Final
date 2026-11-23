@@ -38,7 +38,7 @@ esp_err_t drv_dns_start(uint32_t ip_addr);
 /**
  * @brief Detiene la tarea del servidor DNS y libera el puerto.
  *
- * Bloquea hasta ~1 s mientras la tarea termina su espera de recepción.
+ * Bloquea hasta ~0,2 s mientras la tarea termina su espera de recepción.
  */
 void drv_dns_stop(void);
 

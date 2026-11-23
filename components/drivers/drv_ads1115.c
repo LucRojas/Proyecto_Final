@@ -28,20 +28,12 @@ static const char *TAG = "DRV_ADS1115";
 // Semáforo global para acceso al ADS1115
 SemaphoreHandle_t xSemaphoreADS1115 = NULL;
 
-static inline uint16_t drv_ads1115_swap16(uint16_t val)
-{
-    return (val << 8) | (val >> 8);
-}
-
 /**
  * @brief Escribe un valor de 16 bits en un registro del ADS1115.
  */
 esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 {
-    uint8_t data[3];
-    data[0] = reg;
-    value = drv_ads1115_swap16(value);
-    memcpy(&data[1], &value, 2);
+    uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };  /* MSB primero */
     return drv_i2c_write(ADS1115_I2C_ADDRESS, data, sizeof(data));
 }
 
@@ -53,7 +45,7 @@ esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
     uint8_t data[2];
     esp_err_t ret = drv_i2c_write_read(ADS1115_I2C_ADDRESS, reg, data, sizeof(data));
     if (ret == ESP_OK)
-        *value = drv_ads1115_swap16(*(uint16_t *)data);
+        *value = ((uint16_t)data[0] << 8) | data[1];  /* el ADS1115 transmite MSB primero */
     return ret;
 }
 

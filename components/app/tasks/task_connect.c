@@ -25,6 +25,7 @@ static connect_state_t state;
 static uint8_t senal;
 
 static const int8_t connect_rssi_umbral[] = { -72, -60 }; /* dBm para subir a nivel 2 y 3 */
+#define CONNECT_RSSI_NUMBRALES (sizeof(connect_rssi_umbral) / sizeof(connect_rssi_umbral[0]))
 
 static void connect_publicar(void)
 {
@@ -45,7 +46,7 @@ static uint8_t connect_leer_senal(void)
     }
 
     uint8_t nivel = 1;
-    for (uint8_t i = 0; i < sizeof(connect_rssi_umbral); i++) {
+    for (uint8_t i = 0; i < CONNECT_RSSI_NUMBRALES; i++) {
         int8_t umbral = connect_rssi_umbral[i];
         if (senal >= i + 2) {
             umbral -= CONNECT_RSSI_HIST_DB; /* para bajar de nivel hay que caer 3 dB por debajo */
@@ -64,7 +65,9 @@ static void connect_init(void)
 
 static void connect_state_init(void)
 {
-    drv_wifi_init();
+    if (drv_wifi_init() != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi no inicializado: el equipo opera sin conectividad");
+    }
     state = CONNECT_STATE_DESCONECTADO;
 }
 
