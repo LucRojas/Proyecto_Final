@@ -1,12 +1,12 @@
 /**
- * @file drv_dns.c
+ * @file srv_dns.c
  * @brief Implementación del servidor DNS del portal cautivo.
  *
  * @author Luciano Rojas
  * @date 2026-11-09
  */
 
-#include "drv_dns.h"
+#include "srv_dns.h"
 
 #include <string.h>
 
@@ -15,7 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static const char *TAG = "DRV_DNS";
+static const char *TAG = "SRV_DNS";
 
 #define DNS_PORT          53
 #define DNS_MAX_LEN       512
@@ -24,7 +24,7 @@ static const char *TAG = "DRV_DNS";
 #define DNS_TTL_S         60
 #define DNS_TASK_STACK    3072
 #define DNS_TASK_PRIO     4
-#define DNS_RX_TIMEOUT_MS 100  /* cota de la demora de drv_dns_stop() */
+#define DNS_RX_TIMEOUT_MS 100  /* cota de la demora de srv_dns_detener() */
 #define DNS_STOP_POLL_MS  20
 
 static uint32_t s_ip_addr;
@@ -133,7 +133,7 @@ static void dns_task(void *arg)
     vTaskDelete(NULL);
 }
 
-esp_err_t drv_dns_start(uint32_t ip_addr)
+esp_err_t srv_dns_iniciar(uint32_t ip_addr)
 {
     if (s_task != NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -149,7 +149,7 @@ esp_err_t drv_dns_start(uint32_t ip_addr)
     return ESP_OK;
 }
 
-void drv_dns_stop(void)
+void srv_dns_detener(void)
 {
     s_running = false;
     for (int i = 0; i < 2 * DNS_RX_TIMEOUT_MS / DNS_STOP_POLL_MS && s_task != NULL; i++) {

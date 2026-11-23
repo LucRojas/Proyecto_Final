@@ -7,7 +7,7 @@
 #include "task_system.h"
 #include "app_shared.h"
 #include "drv_power.h"
-#include "drv_wifi.h"
+#include "srv_wifi.h"
 #include "esp_log.h"
 
 /* Escala lineal (1 % = 10 mV): histéresis de 50 mV, mayor que la variación de la
@@ -47,7 +47,7 @@ static void system_set_alim(bool externa)
     }
 
     drv_power_set_low_power(!externa);
-    drv_wifi_set_power_save(!externa);
+    srv_wifi_ahorro_energia(!externa);
 
     current_alim = externa;
     ESP_LOGI(TAG, "Alimentacion -> %s", externa ? "EXTERNA" : "BATERIA (bajo consumo)");

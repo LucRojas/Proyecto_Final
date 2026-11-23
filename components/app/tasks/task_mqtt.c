@@ -2,7 +2,7 @@
  * @file task_mqtt.c
  * @brief Publicación de telemetría por MQTT hacia el dashboard (Node-RED + Mosquitto).
  *
- * Reutiliza la conectividad WiFi ya existente (drv_wifi). Cuando el equipo está
+ * Reutiliza la conectividad WiFi ya existente (srv_wifi). Cuando el equipo está
  * conectado levanta un cliente esp-mqtt con Last Will Testament sobre el tópico
  * de estado, publica "online" (retenido) al conectar y serializa a JSON las
  * mediciones que recibe por las colas de fan-out.
@@ -10,7 +10,7 @@
  * La conexión se mantiene en ambos modos de alimentación (a batería el WiFi opera
  * en modem-sleep máximo) y cada medición se publica al obtenerse.
  *
- * ts: hora de la medición en ms desde la época Unix (UTC), sincronizada por SNTP.
+ * ts: hora de la medición en ms desde la época Unix (UTC), sincronizada por SNTP (srv_hora).
  * Se omite mientras la hora no esté sincronizada.
  *
  * Contrato de tópicos (device id = CONFIG_DISPOSITIVO_ID, por defecto "agua01"):
@@ -36,7 +36,8 @@
 
 #include "task_mqtt.h"
 #include "app_shared.h"
-#include "drv_wifi.h"
+#include "srv_wifi.h"
+#include "srv_hora.h"
 
 #if !__has_include("mqtt_secretos.h")
 #error "Falta components/app/mqtt_secretos.h: copiar mqtt_secretos.h.ejemplo y completar las credenciales del broker"
@@ -48,12 +49,9 @@
 #include "cJSON.h"
 #include "nvs.h"
 #include "esp_log.h"
-#include "esp_timer.h"
-#include "esp_netif_sntp.h"
 
 #include <string.h>
 #include <math.h>
-#include <sys/time.h>
 
 #define DEVICE_ID CONFIG_DISPOSITIVO_ID
 
@@ -70,8 +68,6 @@
 
 #define MQTT_WIFI_POLL_MS 1000  /* espera de la conexión WiFi antes de arrancar el cliente */
 
-#define SNTP_SERVER          "pool.ntp.org"
-#define TIME_VALID_MIN_EPOCH 1700000000 /* hora anterior a esta: no sincronizada */
 
 #define CALIB_BAT_V_DEF   5.0   /* tensión de referencia por defecto aplicada en BAT+ */
 
@@ -94,7 +90,6 @@ static const char *TAG = "TASK_MQTT";
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
 static bool s_client_started;
-static bool s_sntp_started;
 static SemaphoreHandle_t s_conn_sem; /* conexión al broker: publicar el estado de calibración */
 
 static calib_estado_sensor_t s_estado_sensor;
@@ -451,26 +446,15 @@ static void mqtt_publish_json(const char *topic, cJSON *root, int qos, int retai
     cJSON_Delete(root);
 }
 
-static bool mqtt_time_valid(void)
-{
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return tv.tv_sec >= TIME_VALID_MIN_EPOCH;
-}
-
 /**
  * @brief Agrega "ts" (ms Unix) a partir del instante monotónico de la medición.
  */
 static void mqtt_add_ts(cJSON *root, int64_t t_us)
 {
-    if (!mqtt_time_valid()) {
-        return;
+    int64_t unix_ms;
+    if (srv_hora_unix_ms(t_us, &unix_ms)) {
+        cJSON_AddNumberToObject(root, "ts", (double)unix_ms);
     }
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    int64_t now_ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
-    int64_t age_ms = (esp_timer_get_time() - t_us) / 1000;
-    cJSON_AddNumberToObject(root, "ts", (double)(now_ms - age_ms));
 }
 
 static void mqtt_publish_sensors(const sensor_data_t *s, int qos)
@@ -641,17 +625,13 @@ static void mqtt_init_client(void)
 }
 
 /**
- * @brief Arranca SNTP y el cliente MQTT la primera vez que hay WiFi.
+ * @brief Arranca el cliente MQTT la primera vez que hay WiFi.
  *        Luego el cliente se reconecta solo ante cortes de la red.
  */
 static void mqtt_link_service(void)
 {
-    if (s_client_started || drv_wifi_get_status() != DRV_WIFI_STATUS_CONECTADO) {
+    if (s_client_started || srv_wifi_estado() != SRV_WIFI_CONECTADO) {
         return;
-    }
-    if (!s_sntp_started) {
-        esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(SNTP_SERVER);
-        s_sntp_started = esp_netif_sntp_init(&sntp_cfg) == ESP_OK;
     }
     esp_mqtt_client_start(s_client);
     s_client_started = true;

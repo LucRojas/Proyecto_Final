@@ -21,6 +21,7 @@ idf_component_register(
 
         hardware
         drivers
+        services
         driver
         mqtt
         json

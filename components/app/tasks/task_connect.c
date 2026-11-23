@@ -5,7 +5,8 @@
 
 #include "task_connect.h"
 #include "app_shared.h"
-#include "drv_wifi.h"
+#include "srv_wifi.h"
+#include "srv_hora.h"
 #include "esp_log.h"
 
 #define TASK_CONNECT_PERIOD_MS 1000
@@ -41,7 +42,7 @@ static uint8_t connect_leer_senal(void)
 {
     int8_t rssi;
 
-    if (state != CONNECT_STATE_CONECTADO || drv_wifi_get_rssi(&rssi) != ESP_OK) {
+    if (state != CONNECT_STATE_CONECTADO || srv_wifi_rssi(&rssi) != ESP_OK) {
         return 0;
     }
 
@@ -65,21 +66,21 @@ static void connect_init(void)
 
 static void connect_state_init(void)
 {
-    if (drv_wifi_init() != ESP_OK) {
+    if (srv_wifi_iniciar() != ESP_OK) {
         ESP_LOGE(TAG, "WiFi no inicializado: el equipo opera sin conectividad");
     }
     state = CONNECT_STATE_DESCONECTADO;
 }
 
-static connect_state_t connect_state_from_drv(drv_wifi_status_t status)
+static connect_state_t connect_state_from_drv(srv_wifi_estado_t status)
 {
     switch (status) {
-        case DRV_WIFI_STATUS_CONECTADO:
+        case SRV_WIFI_CONECTADO:
             return CONNECT_STATE_CONECTADO;
-        case DRV_WIFI_STATUS_APROVISIONANDO:
+        case SRV_WIFI_APROVISIONANDO:
             return CONNECT_STATE_APROVISIONANDO;
-        case DRV_WIFI_STATUS_CONECTANDO:
-        case DRV_WIFI_STATUS_DESCONECTADO:
+        case SRV_WIFI_CONECTANDO:
+        case SRV_WIFI_DESCONECTADO:
         default:
             return CONNECT_STATE_DESCONECTADO;
     }
@@ -92,7 +93,7 @@ static void connect_run(void)
         return;
     }
 
-    connect_state_t nuevo_estado = connect_state_from_drv(drv_wifi_get_status());
+    connect_state_t nuevo_estado = connect_state_from_drv(srv_wifi_estado());
     bool cambio_estado = nuevo_estado != state;
     state = nuevo_estado;
 
@@ -104,6 +105,7 @@ static void connect_run(void)
         switch (state) {
             case CONNECT_STATE_CONECTADO:
                 ESP_LOGI(TAG, "WiFi conectado");
+                srv_hora_iniciar();
                 break;
             case CONNECT_STATE_APROVISIONANDO:
                 ESP_LOGI(TAG, "Modo aprovisionamiento activo (portal cautivo)");

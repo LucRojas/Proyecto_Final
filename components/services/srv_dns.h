@@ -1,5 +1,5 @@
 /**
- * @file drv_dns.h
+ * @file srv_dns.h
  * @brief Servidor DNS mínimo para el portal cautivo de aprovisionamiento.
  *
  * Responde a toda consulta tipo A con la IP del Access Point, de modo que
@@ -9,10 +9,8 @@
  * @date 2026-11-09
  */
 
-#pragma once
-
-#ifndef DRV_DNS_H
-#define DRV_DNS_H
+#ifndef SRV_DNS_H
+#define SRV_DNS_H
 
 // --------------------------------------------------------------------------
 // Includes
@@ -33,17 +31,17 @@ extern "C" {
  * @param ip_addr IP (en orden de red) con la que se responde a toda consulta.
  * @return ESP_OK si la tarea se creó, ESP_ERR_INVALID_STATE si ya estaba activa.
  */
-esp_err_t drv_dns_start(uint32_t ip_addr);
+esp_err_t srv_dns_iniciar(uint32_t ip_addr);
 
 /**
  * @brief Detiene la tarea del servidor DNS y libera el puerto.
  *
  * Bloquea hasta ~0,2 s mientras la tarea termina su espera de recepción.
  */
-void drv_dns_stop(void);
+void srv_dns_detener(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* DRV_DNS_H */
+#endif /* SRV_DNS_H */
