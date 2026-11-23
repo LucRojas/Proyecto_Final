@@ -25,18 +25,27 @@
 
 #include <stdlib.h>
 
-#define TASK_SYSTEM_STACK  4096
-#define TASK_SYSTEM_PRIO   6
+/* Prioridades por criticidad y plazo (mayor número = mayor prioridad):
+ *   power   6  VCC_DET y CHRG_EN: protección del hardware
+ *   sensor  5  período fijo de 2 s (vTaskDelayUntil)
+ *   system  4  reacciona a eventos, sin plazo estricto
+ *   mqtt    3  la red agrega latencias de cientos de ms
+ *   display 2  interfaz con el usuario
+ *   connect 2  indicador de señal
+ * task_sensor se fija al núcleo 1 (APP_CPU): WiFi y lwIP corren en el núcleo 0. */
+#define TASK_POWER_STACK   3584
+#define TASK_POWER_PRIO    6
 #define TASK_SENSOR_STACK  4096
 #define TASK_SENSOR_PRIO   5
-#define TASK_DISPLAY_STACK 4096
-#define TASK_DISPLAY_PRIO  4
-#define TASK_POWER_STACK   3584
-#define TASK_POWER_PRIO    3
-#define TASK_CONNECT_STACK 4096
-#define TASK_CONNECT_PRIO  3
+#define TASK_SENSOR_NUCLEO 1
+#define TASK_SYSTEM_STACK  4096
+#define TASK_SYSTEM_PRIO   4
 #define TASK_MQTT_STACK    6144
-#define TASK_MQTT_PRIO     4
+#define TASK_MQTT_PRIO     3
+#define TASK_DISPLAY_STACK 4096
+#define TASK_DISPLAY_PRIO  2
+#define TASK_CONNECT_STACK 4096
+#define TASK_CONNECT_PRIO  2
 
 static const char *TAG = "APP";
 
@@ -92,10 +101,12 @@ static QueueHandle_t app_queue_create(UBaseType_t len, UBaseType_t item_size, co
     return q;
 }
 
-static void app_task_create(TaskFunction_t fn, const char *nombre, uint32_t stack, UBaseType_t prio)
+static void app_task_create(TaskFunction_t fn, const char *nombre, uint32_t stack, UBaseType_t prio,
+                            BaseType_t nucleo)
 {
-    app_require(xTaskCreate(fn, nombre, stack, NULL, prio, NULL) == pdPASS, nombre);
+    app_require(xTaskCreatePinnedToCore(fn, nombre, stack, NULL, prio, NULL, nucleo) == pdPASS, nombre);
 }
+
 
 void app_init(void)
 {
@@ -154,10 +165,10 @@ void app_init(void)
                 xQueueAddToSet(system_salud_queue, system_queue_set) == pdPASS,
                 "system_queue_set (miembros)");
 
-    app_task_create(task_system, "task_system", TASK_SYSTEM_STACK, TASK_SYSTEM_PRIO);
-    app_task_create(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO);
-    app_task_create(task_display, "task_display", TASK_DISPLAY_STACK, TASK_DISPLAY_PRIO);
-    app_task_create(task_power, "task_power", TASK_POWER_STACK, TASK_POWER_PRIO);
-    app_task_create(task_connect, "task_connect", TASK_CONNECT_STACK, TASK_CONNECT_PRIO);
-    app_task_create(task_mqtt, "task_mqtt", TASK_MQTT_STACK, TASK_MQTT_PRIO);
+    app_task_create(task_system, "task_system", TASK_SYSTEM_STACK, TASK_SYSTEM_PRIO, tskNO_AFFINITY);
+    app_task_create(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO, TASK_SENSOR_NUCLEO);
+    app_task_create(task_display, "task_display", TASK_DISPLAY_STACK, TASK_DISPLAY_PRIO, tskNO_AFFINITY);
+    app_task_create(task_power, "task_power", TASK_POWER_STACK, TASK_POWER_PRIO, tskNO_AFFINITY);
+    app_task_create(task_connect, "task_connect", TASK_CONNECT_STACK, TASK_CONNECT_PRIO, tskNO_AFFINITY);
+    app_task_create(task_mqtt, "task_mqtt", TASK_MQTT_STACK, TASK_MQTT_PRIO, tskNO_AFFINITY);
 }

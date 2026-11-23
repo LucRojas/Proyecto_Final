@@ -22,6 +22,7 @@
 #include "drv_ds18b20.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
 
 #include <math.h>
 
@@ -123,10 +124,17 @@ static void sensor_init(void)
     ch_tds.ema.alpha = sensor_ema_alpha(SENSOR_EMA_TAU_TDS_S);
     ch_turb.ema.alpha = sensor_ema_alpha(SENSOR_EMA_TAU_TURB_S);
     last_wake = xTaskGetTickCount();
+
+    /* Watchdog: si un ciclo no termina en CONFIG_ESP_TASK_WDT_TIMEOUT_S (p. ej. bus I2C
+     * trabado) el equipo se reinicia. */
+    if (esp_task_wdt_add(NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo registrar la tarea en el watchdog");
+    }
 }
 
 static void sensor_state_idle(void)
 {
+    esp_task_wdt_reset();
     vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TASK_SENSOR_PERIOD_MS));
     state = SENSOR_STATE_MEDIR;
 }

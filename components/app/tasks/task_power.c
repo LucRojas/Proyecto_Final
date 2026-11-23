@@ -37,6 +37,7 @@
 #include "drv_power.h"
 #include "freertos/semphr.h"
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
 #include "esp_log.h"
 
 #include <math.h>
@@ -132,6 +133,12 @@ static void power_init(void)
     ext_power = drv_power_vcc_present();
     power_measure(ext_power);
     last_measure = xTaskGetTickCount();
+
+    /* Watchdog: el ciclo más largo es BAT_PERIOD_MS + una medición, menor que
+     * CONFIG_ESP_TASK_WDT_TIMEOUT_S. */
+    if (esp_task_wdt_add(NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo registrar la tarea en el watchdog");
+    }
 }
 
 /**
@@ -338,6 +345,8 @@ static bool power_handle_vcc(bool plug_prev, bool *plug_out)
 
 static void power_run(void)
 {
+    esp_task_wdt_reset();
+
     TickType_t period = pdMS_TO_TICKS(BAT_PERIOD_MS);
     TickType_t elapsed = xTaskGetTickCount() - last_measure;
     TickType_t wait = elapsed < period ? period - elapsed : 0;
