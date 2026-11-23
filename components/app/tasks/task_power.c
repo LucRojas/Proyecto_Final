@@ -20,7 +20,9 @@
  * TP4056 no está cableado.
  *
  * Calibración (comando desde calib_bat_queue): sin batería, se aplica una tensión
- * conocida en BAT+ y factor = V_ref / V_medida. Se persiste en NVS.
+ * conocida en BAT+ (medida con multímetro) y k = V_ref / V_medida, con V_medida el promedio
+ * de BAT_CAL_RAFAGAS mediciones en vacío. Registro NVS "bat" (namespace "sensor_cal") con
+ * el factor y las tensiones de las que salió. Procedimiento: 04-LinuxEmbebido/calibracion/05_bateria.md.
  */
 
 #include "task_power.h"
@@ -33,6 +35,8 @@
 #include "nvs.h"
 #include "esp_log.h"
 
+#include <math.h>
+
 /*******************************************
  *      PARÁMETROS DE MEDICIÓN
  ******************************************/
@@ -41,10 +45,12 @@
 #define BAT_ADC_VREF         4.096f
 #define BAT_DIVIDER_RATIO    2.0f              /* Divisor resistivo R12-R13 (=AJUSTE_BAT) */
 #define BAT_CAL_DEFAULT      1.0f              /* Factor de calibración sin calibrar */
-#define BAT_CAL_MIN          0.9f
-#define BAT_CAL_MAX          1.1f
+#define BAT_CAL_MIN          0.95f             /* Divisor con resistencias de 1 % */
+#define BAT_CAL_MAX          1.05f
 #define BAT_CAL_REF_V_MIN    3.0f              /* Tensión de referencia admitida en BAT+ */
 #define BAT_CAL_REF_V_MAX    6.0f
+#define BAT_CAL_RAFAGAS      3                 /* Mediciones en vacío para la estabilidad */
+#define BAT_CAL_ESTAB_BANDA_V 0.003f           /* max − min admitido en AIN3 */
 #define BAT_NSAMP            10                /* Muestras de la ráfaga */
 #define BAT_TRIM             2                 /* Muestras descartadas en cada extremo */
 
@@ -62,13 +68,22 @@
 #define BAT_V_EMPTY          3.00f
 
 #define BAT_NVS_NAMESPACE    "sensor_cal"
-#define BAT_NVS_KEY          "bat_k"
+#define BAT_NVS_KEY          "bat"
+#define BAT_NVS_KEY_LEGACY   "bat_k" /* esquema anterior (float suelto): se descarta */
 
 #define POWER_SET_LEN (BINARY_SEM_LEN /* vcc_sem */ + CALIB_QUEUE_LEN /* calib_bat_queue */)
 
 static const char *TAG = "TASK_POWER";
 
-static float bat_cal_factor = BAT_CAL_DEFAULT;
+/* Registro NVS: constante (se usa para medir) y mediciones (registro de la calibración). */
+typedef struct {
+    float factor_k;
+    float tension_referencia_v;
+    float tension_medida_v;
+} cal_bat_t;
+
+static cal_bat_t cal_bat;
+static bool cal_bat_calibrado;
 
 static SemaphoreHandle_t vcc_sem;
 static QueueSetHandle_t power_set;
@@ -91,6 +106,8 @@ static uint8_t bat_percent_from_voltage(float v)
 }
 
 static void power_measure(bool plug);
+static void power_cal_load(void);
+static void power_send_estado(void);
 
 static void power_vcc_isr_cb(void)
 {
@@ -110,20 +127,8 @@ static void power_init(void)
         ESP_LOGE(TAG, "No se pudo instalar la interrupcion de VCC_DET");
     }
 
-    bool calibrated = false;
-    nvs_handle_t h;
-    if (nvs_open(BAT_NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
-        float k = 0.0f;
-        size_t len = sizeof(k);
-        if (nvs_get_blob(h, BAT_NVS_KEY, &k, &len) == ESP_OK && len == sizeof(k)) {
-            bat_cal_factor = k;
-            calibrated = true;
-        }
-        nvs_close(h);
-    }
-    if (!calibrated) {
-        ESP_LOGW(TAG, "Bateria sin calibrar, factor=%.3f", bat_cal_factor);
-    }
+    power_cal_load();
+    power_send_estado();
 
     ext_power = drv_power_vcc_present();
     power_measure(ext_power);
@@ -156,59 +161,172 @@ static esp_err_t power_read_vain(float *v_ain)
     return ret;
 }
 
+/*******************************************
+ *      CALIBRACIÓN
+ ******************************************/
+
+static void power_cal_defaults(void)
+{
+    cal_bat = (cal_bat_t){ .factor_k = BAT_CAL_DEFAULT, .tension_referencia_v = NAN, .tension_medida_v = NAN };
+    cal_bat_calibrado = false;
+}
+
+static bool power_cal_valid(const cal_bat_t *c)
+{
+    return isfinite(c->factor_k) && c->factor_k >= BAT_CAL_MIN && c->factor_k <= BAT_CAL_MAX;
+}
+
+/**
+ * @brief Carga el registro "bat": sin clave, tamaño distinto o factor fuera de límites -> fábrica.
+ */
+static void power_cal_load(void)
+{
+    power_cal_defaults();
+
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(BAT_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo abrir NVS '%s': %s", BAT_NVS_NAMESPACE, esp_err_to_name(ret));
+        return;
+    }
+    if (nvs_erase_key(h, BAT_NVS_KEY_LEGACY) == ESP_OK) {
+        nvs_commit(h);
+        ESP_LOGW(TAG, "Se descarto la calibracion del esquema anterior ('%s')", BAT_NVS_KEY_LEGACY);
+    }
+
+    cal_bat_t stored;
+    size_t len = sizeof(stored);
+    ret = nvs_get_blob(h, BAT_NVS_KEY, &stored, &len);
+    nvs_close(h);
+
+    if (ret == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "Bateria sin calibrar, factor=%.3f", cal_bat.factor_k);
+    } else if (ret != ESP_OK || len != sizeof(stored)) {
+        ESP_LOGE(TAG, "Calibracion de bateria: registro invalido (%s, %u bytes), valores de fabrica",
+                 esp_err_to_name(ret), (unsigned)len);
+    } else if (!power_cal_valid(&stored)) {
+        ESP_LOGE(TAG, "Calibracion de bateria: factor %.4f fuera de [%.2f, %.2f], valores de fabrica",
+                 stored.factor_k, BAT_CAL_MIN, BAT_CAL_MAX);
+    } else {
+        cal_bat = stored;
+        cal_bat_calibrado = true;
+    }
+}
+
+/**
+ * @brief Escribe (rec != NULL) o borra (rec == NULL) el registro "bat".
+ */
+static esp_err_t power_cal_nvs(const cal_bat_t *rec)
+{
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(BAT_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (rec != NULL) {
+        ret = nvs_set_blob(h, BAT_NVS_KEY, rec, sizeof(*rec));
+    } else {
+        ret = nvs_erase_key(h, BAT_NVS_KEY);
+        if (ret == ESP_ERR_NVS_NOT_FOUND) {
+            ret = ESP_OK;
+        }
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_commit(h);
+    }
+    nvs_close(h);
+    return ret;
+}
+
+static void power_send_estado(void)
+{
+    calib_estado_bat_t e = { .calibrado = cal_bat_calibrado, .factor_k = cal_bat.factor_k };
+    xQueueOverwrite(calib_estado_bat_queue, &e);
+}
+
+/**
+ * @brief Mide BAT_CAL_RAFAGAS veces en vacío y exige que no varíen más que la banda.
+ * @param[out] v_bat Tensión en BAT+ sin factor de calibración (promedio).
+ */
+static calib_err_t power_cal_measure(float *v_bat)
+{
+    float sum = 0.0f, min = 0.0f, max = 0.0f;
+    for (int i = 0; i < BAT_CAL_RAFAGAS; i++) {
+        float v_ain = 0.0f;
+        if (power_read_vain(&v_ain) != ESP_OK || v_ain <= 0.0f) {
+            return CALIB_ERR_LECTURA;
+        }
+        if (i == 0 || v_ain < min) min = v_ain;
+        if (i == 0 || v_ain > max) max = v_ain;
+        sum += v_ain;
+    }
+    *v_bat = (sum / BAT_CAL_RAFAGAS) * BAT_DIVIDER_RATIO;
+    if (max - min > BAT_CAL_ESTAB_BANDA_V) {
+        ESP_LOGW(TAG, "Calibracion bateria inestable: %.4f V en AIN3 (bateria conectada o fuente con ripple?)",
+                 max - min);
+        return CALIB_ERR_INESTABLE;
+    }
+    return CALIB_ERR_NONE;
+}
+
+static calib_err_t power_cal_point(float v_ref, calib_ack_t *ack)
+{
+    if (v_ref < BAT_CAL_REF_V_MIN || v_ref > BAT_CAL_REF_V_MAX) {
+        return CALIB_ERR_REF_RANGO;
+    }
+    float v_bat = 0.0f;
+    calib_err_t err = power_cal_measure(&v_bat);
+    ack->aux[0] = v_bat;
+    if (err != CALIB_ERR_NONE) {
+        return err;
+    }
+
+    cal_bat_t rec = { .factor_k = v_ref / v_bat, .tension_referencia_v = v_ref, .tension_medida_v = v_bat };
+    ack->value = rec.factor_k;
+    if (!power_cal_valid(&rec)) {
+        ESP_LOGW(TAG, "Calibracion bateria rechazada: factor=%.4f fuera de [%.2f, %.2f]",
+                 rec.factor_k, BAT_CAL_MIN, BAT_CAL_MAX);
+        return CALIB_ERR_RANGO;
+    }
+    esp_err_t ret = power_cal_nvs(&rec);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Error al guardar calibracion de bateria: %s", esp_err_to_name(ret));
+        return CALIB_ERR_NVS;
+    }
+    cal_bat = rec;
+    cal_bat_calibrado = true;
+    return CALIB_ERR_NONE;
+}
+
+static calib_err_t power_cal_reset(void)
+{
+    power_cal_defaults();
+    esp_err_t ret = power_cal_nvs(NULL);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Error al borrar calibracion de bateria: %s", esp_err_to_name(ret));
+        return CALIB_ERR_NVS;
+    }
+    return CALIB_ERR_NONE;
+}
+
 static void power_calibrate(const calib_cmd_t *cmd)
 {
     calib_ack_t ack;
     calib_ack_init(&ack, cmd);
 
     if (cmd->action == CALIB_ACTION_RESET) {
-        ack.value = BAT_CAL_DEFAULT;
-    } else if (cmd->ref < BAT_CAL_REF_V_MIN || cmd->ref > BAT_CAL_REF_V_MAX) {
-        ack.err = CALIB_ERR_REF_RANGO;
+        ack.err = power_cal_reset();
     } else {
-        float v_ain = 0.0f;
-        if (power_read_vain(&v_ain) != ESP_OK || v_ain <= 0.0f) {
-            ack.err = CALIB_ERR_LECTURA;
-        } else {
-            ack.aux[0] = v_ain * BAT_DIVIDER_RATIO;
-            ack.value = cmd->ref / ack.aux[0];
-            if (ack.value < BAT_CAL_MIN || ack.value > BAT_CAL_MAX) {
-                ESP_LOGW(TAG, "Calibracion bateria rechazada: factor=%.4f fuera de [%.2f, %.2f]",
-                         ack.value, BAT_CAL_MIN, BAT_CAL_MAX);
-                ack.err = CALIB_ERR_RANGO;
-            }
-        }
+        ack.err = power_cal_point(cmd->ref, &ack);
     }
-
-    if (ack.err == CALIB_ERR_NONE) {
-        nvs_handle_t h;
-        esp_err_t ret = nvs_open(BAT_NVS_NAMESPACE, NVS_READWRITE, &h);
-        if (ret == ESP_OK) {
-            if (cmd->action == CALIB_ACTION_RESET) {
-                ret = nvs_erase_key(h, BAT_NVS_KEY);
-                if (ret == ESP_ERR_NVS_NOT_FOUND) {
-                    ret = ESP_OK;
-                }
-            } else {
-                ret = nvs_set_blob(h, BAT_NVS_KEY, &ack.value, sizeof(ack.value));
-            }
-            if (ret == ESP_OK) {
-                ret = nvs_commit(h);
-            }
-            nvs_close(h);
-        }
-        if (ret == ESP_OK) {
-            bat_cal_factor = ack.value;
-        } else {
-            ESP_LOGE(TAG, "Error al guardar calibracion de bateria: %s", esp_err_to_name(ret));
-            ack.err = CALIB_ERR_NVS;
-        }
-    }
-
     ack.ok = (ack.err == CALIB_ERR_NONE);
+
     ESP_LOGI(TAG, "Calibracion bateria accion=%d ref=%.3f V -> err=%d factor=%.4f",
              cmd->action, cmd->ref, ack.err, ack.value);
     xQueueSend(calib_ack_queue, &ack, 0);
+    if (ack.ok || cmd->action == CALIB_ACTION_RESET) {
+        power_send_estado();
+    }
 }
 
 /**
@@ -224,7 +342,7 @@ static void power_measure(bool plug)
     evt.t_us = esp_timer_get_time();
     evt.valid = ok;
     if (ok) {
-        evt.battery_voltage = v_ain * BAT_DIVIDER_RATIO * bat_cal_factor;
+        evt.battery_voltage = v_ain * BAT_DIVIDER_RATIO * cal_bat.factor_k;
     }
     evt.present = ok && (evt.battery_voltage >= BAT_V_MIN_VALID) &&
                   (evt.battery_voltage <= BAT_V_MAX_VALID);
