@@ -6,7 +6,6 @@
 #include "app.h"
 #include "app_shared.h"
 #include "freertos/task.h"
-#include "drv_flash.h"
 #include "drv_i2c.h"
 #include "drv_ads1115.h"
 #include "drv_power.h"
@@ -91,7 +90,6 @@ static void app_task_create(TaskFunction_t fn, const char *nombre, uint32_t stac
 void app_init(void)
 {
     app_nvs_init();
-    drv_flash_init();
     if (drv_power_init() != ESP_OK) {
         ESP_LOGE(TAG, "Error al inicializar los GPIO de alimentacion");
     }

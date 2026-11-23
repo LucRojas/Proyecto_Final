@@ -200,11 +200,6 @@ typedef enum {
 #define SYSTEM_STATE_BIT_ERROR  (1 << 2)
 #define SYSTEM_STATE_BIT_ALL    (SYSTEM_STATE_BIT_ACTIVO | SYSTEM_STATE_BIT_BAT_BAJA | SYSTEM_STATE_BIT_ERROR)
 
-/* Fuente de alimentación (independiente del estado): con batería opera en bajo consumo. */
-#define SYSTEM_ALIM_BIT_EXTERNA (1 << 3)
-#define SYSTEM_ALIM_BIT_BATERIA (1 << 4)
-#define SYSTEM_ALIM_BIT_ALL     (SYSTEM_ALIM_BIT_EXTERNA | SYSTEM_ALIM_BIT_BATERIA)
-
 /* Calibración en curso. Cada bit lo pone la tarea dueña del estado y lo consulta la otra
  * antes de empezar un punto: se calibra un sensor a la vez. */
 #define CALIB_BIT_ESPERA      (1 << 5) /* task_sensor: espera de estabilidad */

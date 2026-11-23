@@ -119,26 +119,7 @@ static void wifi_nets_load(void)
     size_t len = sizeof(s_nets);
     if (nvs_get_blob(handle, "nets", s_nets, &len) == ESP_OK && len % sizeof(wifi_net_t) == 0) {
         s_nets_count = len / sizeof(wifi_net_t);
-        nvs_close(handle);
-        return;
     }
-
-    size_t ssid_len = sizeof(s_nets[0].ssid);
-    if (nvs_get_str(handle, "ssid", s_nets[0].ssid, &ssid_len) == ESP_OK) {
-        size_t pass_len = sizeof(s_nets[0].pass);
-        if (nvs_get_str(handle, "pass", s_nets[0].pass, &pass_len) != ESP_OK) {
-            s_nets[0].pass[0] = '\0';
-        }
-        s_nets_count = 1;
-        nvs_erase_key(handle, "ssid");
-        nvs_erase_key(handle, "pass");
-        nvs_commit(handle);
-        nvs_close(handle);
-        wifi_nets_persist();
-        ESP_LOGI(TAG, "Credenciales migradas al formato de multiples redes");
-        return;
-    }
-
     nvs_close(handle);
 }
 

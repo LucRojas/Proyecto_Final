@@ -69,7 +69,6 @@
 
 #define BAT_NVS_NAMESPACE    "sensor_cal"
 #define BAT_NVS_KEY          "bat"
-#define BAT_NVS_KEY_LEGACY   "bat_k" /* esquema anterior (float suelto): se descarta */
 
 #define POWER_SET_LEN (BINARY_SEM_LEN /* vcc_sem */ + CALIB_QUEUE_LEN /* calib_bat_queue */)
 
@@ -189,11 +188,6 @@ static void power_cal_load(void)
         ESP_LOGE(TAG, "No se pudo abrir NVS '%s': %s", BAT_NVS_NAMESPACE, esp_err_to_name(ret));
         return;
     }
-    if (nvs_erase_key(h, BAT_NVS_KEY_LEGACY) == ESP_OK) {
-        nvs_commit(h);
-        ESP_LOGW(TAG, "Se descarto la calibracion del esquema anterior ('%s')", BAT_NVS_KEY_LEGACY);
-    }
-
     cal_bat_t stored;
     size_t len = sizeof(stored);
     ret = nvs_get_blob(h, BAT_NVS_KEY, &stored, &len);

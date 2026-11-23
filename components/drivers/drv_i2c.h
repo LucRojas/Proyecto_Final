@@ -14,7 +14,6 @@
 // --------------------------------------------------------------------------
 // Includes
 // --------------------------------------------------------------------------
-#include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "esp_err.h"
@@ -51,16 +50,6 @@ esp_err_t drv_i2c_init(void);
 esp_err_t drv_i2c_write(uint8_t addr, const uint8_t *data, size_t len);
 
 /**
- * @brief Lee datos desde un dispositivo en el bus I2C.
- *
- * @param addr Dirección de 7 bits del dispositivo.
- * @param data Puntero al buffer donde se almacenarán los datos leídos.
- * @param len  Cantidad de bytes a leer.
- * @return esp_err_t ESP_OK en éxito, error de lo contrario.
- */
-esp_err_t drv_i2c_read(uint8_t addr, uint8_t *data, size_t len);
-
-/**
  * @brief Escribe y luego lee en una misma transacción (útil para registros).
  *
  * @param addr Dirección de 7 bits del dispositivo.
@@ -78,12 +67,5 @@ esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t le
  * @return esp_err_t ESP_OK si respondió, ESP_ERR_NOT_FOUND si no hubo ACK.
  */
 esp_err_t drv_i2c_probe(uint8_t addr);
-
-/**
- * @brief Task de inicializacion i2c.
- * 
- * @param pvParameters Parámetros de la tarea.
- */
-void task_drv_i2c_init(void* pvParameters);
 
 #endif

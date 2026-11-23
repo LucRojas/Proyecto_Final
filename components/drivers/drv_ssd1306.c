@@ -47,18 +47,7 @@ u8g2_t* drv_ssd1306_init(void)
     return &u8g2;
 }
 
-void drv_ssd1306_clear(void)
-{
-    u8g2_ClearBuffer(&u8g2);
-    u8g2_SendBuffer(&u8g2);
-}
-
 void drv_ssd1306_update(void)
 {
     u8g2_SendBuffer(&u8g2);
-}
-
-u8g2_t* drv_ssd1306_get_u8g2(void)
-{
-    return &u8g2;
 }

@@ -48,9 +48,6 @@ static void system_set_alim(bool externa)
 
     drv_power_set_low_power(!externa);
     drv_wifi_set_power_save(!externa);
-    xEventGroupClearBits(system_state_event_group, SYSTEM_ALIM_BIT_ALL);
-    xEventGroupSetBits(system_state_event_group,
-                       externa ? SYSTEM_ALIM_BIT_EXTERNA : SYSTEM_ALIM_BIT_BATERIA);
 
     current_alim = externa;
     ESP_LOGI(TAG, "Alimentacion -> %s", externa ? "EXTERNA" : "BATERIA (bajo consumo)");

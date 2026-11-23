@@ -9,7 +9,6 @@
 #include "drv_i2c.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "freertos/semphr.h"
 
 #define I2C_MAX_DEVICES     4
@@ -99,12 +98,10 @@ static esp_err_t drv_i2c_xfer(uint8_t addr, const uint8_t *tx, size_t tx_len, ui
     i2c_master_dev_handle_t dev_handle;
     esp_err_t ret = drv_i2c_get_device(addr, &dev_handle);
     if (ret == ESP_OK) {
-        if (tx_len && rx_len) {
+        if (rx_len) {
             ret = i2c_master_transmit_receive(dev_handle, tx, tx_len, rx, rx_len, I2C_MASTER_TIMEOUT_MS);
-        } else if (tx_len) {
-            ret = i2c_master_transmit(dev_handle, tx, tx_len, I2C_MASTER_TIMEOUT_MS);
         } else {
-            ret = i2c_master_receive(dev_handle, rx, rx_len, I2C_MASTER_TIMEOUT_MS);
+            ret = i2c_master_transmit(dev_handle, tx, tx_len, I2C_MASTER_TIMEOUT_MS);
         }
     }
 
@@ -115,11 +112,6 @@ static esp_err_t drv_i2c_xfer(uint8_t addr, const uint8_t *tx, size_t tx_len, ui
 esp_err_t drv_i2c_write(uint8_t addr, const uint8_t *data, size_t len)
 {
     return drv_i2c_xfer(addr, data, len, NULL, 0);
-}
-
-esp_err_t drv_i2c_read(uint8_t addr, uint8_t *data, size_t len)
-{
-    return drv_i2c_xfer(addr, NULL, 0, data, len);
 }
 
 esp_err_t drv_i2c_write_read(uint8_t addr, uint8_t reg, uint8_t *data, size_t len)
@@ -135,9 +127,4 @@ esp_err_t drv_i2c_probe(uint8_t addr)
     esp_err_t ret = i2c_master_probe(i2c_bus_handle, addr, I2C_MASTER_TIMEOUT_MS);
     xSemaphoreGive(i2c_mutex);
     return ret;
-}
-
-void task_drv_i2c_init(void* pvParameters){
-    drv_i2c_init();
-    vTaskDelete(NULL);
 }

@@ -117,7 +117,6 @@
 #define TURB_CAL_ESTAB_BANDA_V 0.002f /* en la salida del módulo */
 
 #define CAL_NVS_NAMESPACE  "sensor_cal"
-#define CAL_NVS_KEY_LEGACY "cal" /* esquema anterior (un blob para pH, TDS y turbidez): se descarta */
 
 #define CAL_SENSOR_N (CALIB_SENSOR_TURB + 1) /* sensores de esta tarea */
 
@@ -364,10 +363,6 @@ static void cal_load(void)
             cal_entries[i].calibrado = false;
         }
         return;
-    }
-    if (nvs_erase_key(h, CAL_NVS_KEY_LEGACY) == ESP_OK) {
-        nvs_commit(h);
-        ESP_LOGW(TAG, "Se descarto la calibracion del esquema anterior ('%s')", CAL_NVS_KEY_LEGACY);
     }
     for (int i = 0; i < CAL_SENSOR_N; i++) {
         cal_load_entry(h, &cal_entries[i]);

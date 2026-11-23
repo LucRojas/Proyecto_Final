@@ -17,7 +17,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
-#include "string.h"
 
 static const char *TAG = "DRV_ADS1115";
 
@@ -25,13 +24,13 @@ static const char *TAG = "DRV_ADS1115";
 #define ADS1115_CONV_WAIT_TICKS   (pdMS_TO_TICKS(10) + 1)
 #define ADS1115_CONV_POLL_RETRIES 5
 
-// Semáforo global para acceso al ADS1115
-SemaphoreHandle_t xSemaphoreADS1115 = NULL;
+/* Serializa la secuencia configurar-esperar-leer entre tareas (el MUX es único). */
+static SemaphoreHandle_t xSemaphoreADS1115 = NULL;
 
 /**
  * @brief Escribe un valor de 16 bits en un registro del ADS1115.
  */
-esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
+static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 {
     uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };  /* MSB primero */
     return drv_i2c_write(ADS1115_I2C_ADDRESS, data, sizeof(data));
@@ -40,7 +39,7 @@ esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 /**
  * @brief Lee un valor de 16 bits desde un registro del ADS1115.
  */
-esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
+static esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
 {
     uint8_t data[2];
     esp_err_t ret = drv_i2c_write_read(ADS1115_I2C_ADDRESS, reg, data, sizeof(data));
@@ -102,75 +101,10 @@ esp_err_t drv_ads1115_init(void)
 }
 
 /**
- * @brief Inicia una conversión en un canal determinado.
- * @param channel Canal de entrada (0–3)
- * @param pga Configuración de ganancia (ADS1115_PGA_x)
- */
-esp_err_t drv_ads1115_start_single(uint8_t channel, uint16_t pga)
-{
-    if (xSemaphoreADS1115 == NULL)
-        return ESP_ERR_INVALID_STATE;
-
-    xSemaphoreTake(xSemaphoreADS1115, portMAX_DELAY);
-
-    uint16_t mux;
-    switch (channel)
-    {
-        case 0: mux = ADS1115_MUX_AIN0_GND; break;
-        case 1: mux = ADS1115_MUX_AIN1_GND; break;
-        case 2: mux = ADS1115_MUX_AIN2_GND; break;
-        case 3: mux = ADS1115_MUX_AIN3_GND; break;
-        default:
-            xSemaphoreGive(xSemaphoreADS1115);
-            return ESP_ERR_INVALID_ARG;
-    }
-
-    uint16_t config = ADS1115_OS_SINGLE | mux | pga |
-                      ADS1115_MODE_SINGLESHOT |
-                      ADS1115_DR_128SPS |
-                      ADS1115_COMP_DISABLE;
-
-    esp_err_t ret = drv_ads1115_write_register(ADS1115_REG_CONFIG, config);
-
-    if (ret == ESP_OK) {
-        ret = drv_ads1115_wait_conversion();
-    }
-
-    xSemaphoreGive(xSemaphoreADS1115);
-    return ret;
-}
-
-/**
- * @brief Lee el resultado de la última conversión.
- * @param raw Valor crudo (ADC)
- * @param voltage Valor convertido en voltaje
- * @param vref Rango de referencia (por ejemplo, 4.096)
- */
-esp_err_t drv_ads1115_read_single(int16_t *raw, float *voltage, float vref)
-{
-    if (!xSemaphoreADS1115)
-        return ESP_ERR_INVALID_STATE;
-
-    xSemaphoreTake(xSemaphoreADS1115, portMAX_DELAY);
-
-    uint16_t value;
-    esp_err_t ret = drv_ads1115_read_register(ADS1115_REG_CONVERSION, &value);
-
-    if (ret == ESP_OK) {
-        *raw = (int16_t)value;
-        *voltage = ((float)(*raw) * vref) / 32768.0f;
-    }
-
-    xSemaphoreGive(xSemaphoreADS1115);
-    return ret;
-}
-
-/**
  * @brief Lee un canal completo (configura, espera conversión y lee) de forma atómica.
  *
- * A diferencia de usar drv_ads1115_start_single() + drv_ads1115_read_single() por
- * separado, esta función toma el mutex una única vez durante toda la transacción,
- * evitando que otra tarea reconfigure el MUX entre el inicio y la lectura.
+ * El mutex se toma durante toda la transacción para que otra tarea no reconfigure
+ * el MUX entre el inicio de la conversión y la lectura.
  *
  * @param channel Canal de entrada (0–3)
  * @param pga Configuración de ganancia (ADS1115_PGA_x)
@@ -221,11 +155,3 @@ esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
     return ret;
 }
 
-/**
- * @brief Tarea de inicialización para el ADS1115.
- */
-void task_drv_ads1115_init(void *pvParameters)
-{
-    drv_ads1115_init();
-    vTaskDelete(NULL);
-}
