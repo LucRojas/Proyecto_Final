@@ -18,8 +18,8 @@ extern "C" {
  *
  * Espera a que el WiFi esté conectado, levanta el cliente esp-mqtt (con Last
  * Will Testament para el tópico de estado) y publica las mediciones de sensores
- * y de batería que recibe por las colas de fan-out `sensor_data_mqtt_queue` y
- * `power_event_mqtt_queue`.
+ * y de batería que recibe por las colas de fan-out `g_queue_sensor_mqtt` y
+ * `g_queue_alim_mqtt`.
  */
 void task_mqtt(void *pvParameters);
 

@@ -1,6 +1,6 @@
 /**
  * @file msg_sistema.h
- * @brief Mensaje de task_system: estado del sistema y fallas de hardware activas.
+ * @brief Mensaje de task_sistema: estado del sistema y fallas de hardware activas.
  */
 
 #ifndef MSG_SISTEMA_H
@@ -13,17 +13,17 @@ extern "C" {
 #endif
 
 /**
- * @brief Estados posibles de la máquina de estados principal (task_system).
+ * @brief Estados posibles de la máquina de estados principal (task_sistema).
  */
 typedef enum {
-    SYSTEM_STATE_ACTIVO = 0,
-    SYSTEM_STATE_BAT_BAJA,
-    SYSTEM_STATE_ERROR,
-} system_state_t;
+    SISTEMA_ACTIVO = 0,
+    SISTEMA_BAT_BAJA,
+    SISTEMA_ERROR,
+} sistema_estado_t;
 
 typedef struct {
-    system_state_t estado;
-    bool alimentacion_externa;
+    sistema_estado_t estado;
+    bool alim_externa;
     bool falla_adc;      /* ADS1115 sin respuesta: sin pH, TDS, turbidez ni batería (causa ERROR) */
     bool falla_ds18b20;  /* sin temperatura: se compensa a 25 °C */
     bool falla_display;

@@ -28,28 +28,28 @@ typedef enum {
 #define CALIB_SENSOR_N (CALIB_SENSOR_BAT + 1)
 
 typedef enum {
-    CALIB_ACTION_POINT = 0,
-    CALIB_ACTION_RESET,
-    CALIB_ACTION_CANCEL,
-} calib_action_t;
+    CALIB_ACCION_PUNTO = 0,
+    CALIB_ACCION_RESTAURAR,
+    CALIB_ACCION_CANCELAR,
+} calib_accion_t;
 
 /**
- * @brief Punto de calibración. También se usa como bit en las máscaras de puntos (CALIB_POINT_BIT).
+ * @brief Punto de calibración. También se usa como bit en las máscaras de puntos (CALIB_PUNTO_BIT).
  */
 typedef enum {
-    CALIB_POINT_NONE = 0,
-    CALIB_POINT_TEMP_BAJO,
-    CALIB_POINT_TEMP_ALTO,
-    CALIB_POINT_PH_4,
-    CALIB_POINT_PH_7,
-    CALIB_POINT_PH_10,
-    CALIB_POINT_TURB_CLEAR,
-} calib_point_t;
+    CALIB_PUNTO_NINGUNO = 0,
+    CALIB_PUNTO_TEMP_BAJO,
+    CALIB_PUNTO_TEMP_ALTO,
+    CALIB_PUNTO_PH_4,
+    CALIB_PUNTO_PH_7,
+    CALIB_PUNTO_PH_10,
+    CALIB_PUNTO_TURB_LIMPIA,
+} calib_punto_t;
 
-#define CALIB_POINT_BIT(p) ((uint8_t)(1u << (p)))
+#define CALIB_PUNTO_BIT(p) ((uint8_t)(1u << (p)))
 
 typedef enum {
-    CALIB_ERR_NONE = 0,
+    CALIB_ERR_NINGUNO = 0,
     CALIB_ERR_SISTEMA,         /* sistema en ERROR: no se calibra */
     CALIB_ERR_OCUPADO,         /* otra espera en curso o cola llena */
     CALIB_ERR_SESION_TEMP,     /* punto de otro sensor con la sesión de temperatura abierta */
@@ -66,7 +66,7 @@ typedef enum {
     CALIB_ERR_RANGO,           /* constante calculada fuera de los límites */
     CALIB_ERR_RANGO_SENSOR,    /* TDS: sonda fuera del agua o salida saturada */
     CALIB_ERR_NVS,             /* no se pudo persistir */
-} calib_err_t;
+} calib_error_t;
 
 /**
  * @brief Comando de calibración (desde MQTT o, a futuro, un botón).
@@ -76,10 +76,10 @@ typedef enum {
  */
 typedef struct {
     calib_sensor_t sensor;
-    calib_action_t action;
-    calib_point_t point;
+    calib_accion_t accion;
+    calib_punto_t punto;
     float ref;
-} calib_cmd_t;
+} calib_comando_t;
 
 #define CALIB_ACK_AUX_N 3
 
@@ -94,20 +94,20 @@ typedef struct {
  *   bat:  value = factor k;                        aux = {v_medida}
  */
 typedef struct {
-    calib_cmd_t cmd;
+    calib_comando_t cmd;
     bool esperando;
     bool ok;
-    calib_err_t err;
-    float value;
+    calib_error_t err;
+    float valor;
     float aux[CALIB_ACK_AUX_N];
     float temp;
-    bool has_faltan;
-    uint8_t faltan; /* pH: máscara CALIB_POINT_BIT de los puntos que faltan */
+    bool hay_faltan;
+    uint8_t faltan; /* pH: máscara CALIB_PUNTO_BIT de los puntos que faltan */
 } calib_ack_t;
 
-static inline void calib_ack_init(calib_ack_t *a, const calib_cmd_t *cmd)
+static inline void calib_ack_init(calib_ack_t *a, const calib_comando_t *cmd)
 {
-    *a = (calib_ack_t){ .cmd = *cmd, .value = NAN, .temp = NAN };
+    *a = (calib_ack_t){ .cmd = *cmd, .valor = NAN, .temp = NAN };
     for (int i = 0; i < CALIB_ACK_AUX_N; i++) {
         a->aux[i] = NAN;
     }
@@ -131,12 +131,12 @@ typedef struct {
     struct {
         bool abierta;
         calib_sensor_t sensor;
-        uint8_t puntos; /* máscara CALIB_POINT_BIT de los puntos tomados */
+        uint8_t puntos; /* máscara CALIB_PUNTO_BIT de los puntos tomados */
     } sesion;
 } calib_estado_sensor_t;
 
 /**
- * @brief Estado de calibración de la batería (task_power).
+ * @brief Estado de calibración de la batería (task_alim).
  */
 typedef struct {
     bool calibrado;

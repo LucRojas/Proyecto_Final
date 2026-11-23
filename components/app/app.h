@@ -32,7 +32,7 @@ extern "C" {
  * - Inicializar módulos
  * - Crear tasks
  */
-void app_init(void);
+void app_iniciar(void);
 
 #ifdef __cplusplus
 }

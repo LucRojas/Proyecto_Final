@@ -16,7 +16,7 @@
 
 #include <stdbool.h>
 #include "msg_sensor.h"
-#include "msg_power.h"
+#include "msg_alim.h"
 #include "msg_calib.h"
 #include "msg_sistema.h"
 
@@ -28,13 +28,13 @@ extern "C" {
 #define MQTT_JSON_COMANDO_INVALIDO "{\"ok\":false,\"error\":\"comando invalido\"}"
 
 /** telemetria/sensores: magnitudes (null si la lectura falló) y validez por sensor. */
-char *mqtt_json_sensores(const sensor_data_t *s);
+char *mqtt_json_sensores(const msg_sensor_t *s);
 
 /** telemetria/crudos: T del DS18B20 sin corregir y tensiones filtradas (null si falló). */
-char *mqtt_json_crudos(const sensor_data_t *s);
+char *mqtt_json_crudos(const msg_sensor_t *s);
 
 /** telemetria/alimentacion: tensión y % de batería, fuente externa, presencia y validez. */
-char *mqtt_json_alimentacion(const power_event_t *p);
+char *mqtt_json_alimentacion(const msg_alim_t *p);
 
 /** cmd/calibracion/respuesta: intermedia ("esperando") o final (ok, error, valores). */
 char *mqtt_json_calib_ack(const calib_ack_t *a);
@@ -51,10 +51,10 @@ char *mqtt_json_sistema(const msg_sistema_t *m);
 
 /**
  * @brief Interpreta un comando de calibración.
- * @return false si el comando es inválido. Con true, err != CALIB_ERR_NONE indica un
+ * @return false si el comando es inválido. Con true, err != CALIB_ERR_NINGUNO indica un
  *         comando bien formado que se rechaza sin pasarlo a la tarea (se responde err).
  */
-bool mqtt_json_parse_calib(const char *data, int len, calib_cmd_t *cmd, calib_err_t *err);
+bool mqtt_json_leer_comando(const char *datos, int len, calib_comando_t *cmd, calib_error_t *err);
 
 /**
  * @brief Libera un texto devuelto por las funciones de serialización.

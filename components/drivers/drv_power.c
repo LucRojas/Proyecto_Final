@@ -14,14 +14,14 @@
 #include "esp_log.h"
 #include "sdkconfig.h"
 
-#define POWER_CPU_FREQ_MAX_MHZ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
-#define POWER_CPU_FREQ_MIN_MHZ CONFIG_XTAL_FREQ
+#define CPU_FREQ_MAX_MHZ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
+#define CPU_FREQ_MIN_MHZ CONFIG_XTAL_FREQ
 
 static const char *TAG = "DRV_POWER";
 
 static drv_power_vcc_cb_t s_vcc_cb;
 
-static void power_vcc_isr(void *arg)
+static void vcc_isr(void *arg)
 {
     (void)arg;
     /* Nivel: se deshabilita para que no se vuelva a disparar mientras el nivel persiste. */
@@ -86,7 +86,7 @@ esp_err_t drv_power_vcc_irq_start(drv_power_vcc_cb_t cb)
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         return ret;
     }
-    ret = gpio_isr_handler_add(HW_GPIO_VCC_DET, power_vcc_isr, NULL);
+    ret = gpio_isr_handler_add(HW_GPIO_VCC_DET, vcc_isr, NULL);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -114,8 +114,8 @@ esp_err_t drv_power_set_low_power(bool enable)
 {
 #if CONFIG_PM_ENABLE
     esp_pm_config_t cfg = {
-        .max_freq_mhz = POWER_CPU_FREQ_MAX_MHZ,
-        .min_freq_mhz = enable ? POWER_CPU_FREQ_MIN_MHZ : POWER_CPU_FREQ_MAX_MHZ,
+        .max_freq_mhz = CPU_FREQ_MAX_MHZ,
+        .min_freq_mhz = enable ? CPU_FREQ_MIN_MHZ : CPU_FREQ_MAX_MHZ,
         .light_sleep_enable = enable,
     };
     esp_err_t ret = esp_pm_configure(&cfg);

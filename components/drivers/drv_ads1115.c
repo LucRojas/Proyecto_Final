@@ -26,8 +26,8 @@ static const char *TAG = "DRV_ADS1115";
 #define ADS1115_CONV_POLL_RETRIES 5
 
 /* Serializa la secuencia configurar-esperar-leer entre tareas (el MUX es único). */
-static SemaphoreHandle_t xSemaphoreADS1115 = NULL;
-static uint32_t s_fallas_consecutivas = 0; /* lecturas fallidas seguidas, de cualquier tarea */
+static SemaphoreHandle_t s_mutex = NULL;
+static uint32_t s_consecutive_failures = 0; /* lecturas fallidas seguidas, de cualquier tarea */
 
 /**
  * @brief Escribe un valor de 16 bits en un registro del ADS1115.
@@ -35,7 +35,7 @@ static uint32_t s_fallas_consecutivas = 0; /* lecturas fallidas seguidas, de cua
 static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 {
     uint8_t data[3] = { reg, (uint8_t)(value >> 8), (uint8_t)value };  /* MSB primero */
-    return drv_i2c_write(HW_I2C_DIR_ADS1115, data, sizeof(data));
+    return drv_i2c_write(HW_I2C_ADDR_ADS1115, data, sizeof(data));
 }
 
 /**
@@ -44,7 +44,7 @@ static esp_err_t drv_ads1115_write_register(uint8_t reg, uint16_t value)
 static esp_err_t drv_ads1115_read_register(uint8_t reg, uint16_t *value)
 {
     uint8_t data[2];
-    esp_err_t ret = drv_i2c_write_read(HW_I2C_DIR_ADS1115, reg, data, sizeof(data));
+    esp_err_t ret = drv_i2c_write_read(HW_I2C_ADDR_ADS1115, reg, data, sizeof(data));
     if (ret == ESP_OK)
         *value = ((uint16_t)data[0] << 8) | data[1];  /* el ADS1115 transmite MSB primero */
     return ret;
@@ -76,10 +76,10 @@ static esp_err_t drv_ads1115_wait_conversion(void)
  */
 esp_err_t drv_ads1115_init(void)
 {
-    if (xSemaphoreADS1115 == NULL)
+    if (s_mutex == NULL)
     {
-        xSemaphoreADS1115 = xSemaphoreCreateMutex();
-        if (!xSemaphoreADS1115) {
+        s_mutex = xSemaphoreCreateMutex();
+        if (!s_mutex) {
             ESP_LOGE(TAG, "Error creando semáforo ADS1115");
             return ESP_FAIL;
         }
@@ -118,7 +118,7 @@ esp_err_t drv_ads1115_init(void)
 esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
                                    int16_t *raw, float *voltage)
 {
-    if (xSemaphoreADS1115 == NULL)
+    if (s_mutex == NULL)
         return ESP_ERR_INVALID_STATE;
 
     uint16_t mux;
@@ -131,7 +131,7 @@ esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
         default: return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(xSemaphoreADS1115, portMAX_DELAY);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
 
     uint16_t config = ADS1115_OS_SINGLE | mux | pga |
                       ADS1115_MODE_SINGLESHOT |
@@ -152,13 +152,13 @@ esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
             *voltage = ((float)(*raw) * vref) / 32768.0f;
         }
     }
-    s_fallas_consecutivas = (ret == ESP_OK) ? 0 : s_fallas_consecutivas + 1;
+    s_consecutive_failures = (ret == ESP_OK) ? 0 : s_consecutive_failures + 1;
 
-    xSemaphoreGive(xSemaphoreADS1115);
+    xSemaphoreGive(s_mutex);
     return ret;
 }
 
-uint32_t drv_ads1115_fallas_consecutivas(void)
+uint32_t drv_ads1115_consecutive_failures(void)
 {
-    return s_fallas_consecutivas;
+    return s_consecutive_failures;
 }

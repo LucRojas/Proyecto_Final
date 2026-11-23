@@ -11,7 +11,7 @@
 
 #include "cJSON.h"
 
-#define CALIB_BAT_V_DEF   5.0f  /* tensión de referencia por defecto aplicada en BAT+ */
+#define CALIB_BAT_V_REF_DEFECTO   5.0f  /* tensión de referencia por defecto aplicada en BAT+ */
 
 /* Decimales publicados: los float se redondean para que cJSON no imprima los dígitos espurios
  * de la conversión a double (1.65f -> 1.6499999761581421). Por debajo de la resolución de
@@ -22,17 +22,17 @@
 #define JSON_DEC_PPM    0 /* exactitud ±100 ppm (DFRobot) */
 #define JSON_DEC_NTU    0 /* ~0,9 NTU por paso del ADC cerca de 0 NTU */
 #define JSON_DEC_CONST  4 /* ganancia, K, factores (adimensionales) */
-#define JSON_DEC_SLOPE  5 /* V/pH */
+#define JSON_DEC_PENDIENTE  5 /* V/pH */
 #define JSON_DEC_PCT    1
 
 /* Orden de publicación de los puntos (el del procedimiento). */
-static const calib_point_t CALIB_POINT_ORDER[] = {
-    CALIB_POINT_TEMP_BAJO, CALIB_POINT_TEMP_ALTO,
-    CALIB_POINT_PH_7, CALIB_POINT_PH_4, CALIB_POINT_PH_10,
-    CALIB_POINT_TURB_CLEAR,
+static const calib_punto_t CALIB_PUNTOS_ORDEN[] = {
+    CALIB_PUNTO_TEMP_BAJO, CALIB_PUNTO_TEMP_ALTO,
+    CALIB_PUNTO_PH_7, CALIB_PUNTO_PH_4, CALIB_PUNTO_PH_10,
+    CALIB_PUNTO_TURB_LIMPIA,
 };
 
-static const char *const CALIB_AUX_NAMES[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
+static const char *const CALIB_AUX_NOMBRES[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
     [CALIB_SENSOR_TEMP] = { "offset_c" },
     [CALIB_SENSOR_PH]   = { "tension_ph7_v", "pct_acida", "pct_basica" },
     [CALIB_SENSOR_TDS]  = { "v" },
@@ -47,19 +47,19 @@ static const uint8_t CALIB_AUX_DEC[CALIB_SENSOR_N][CALIB_ACK_AUX_N] = {
 };
 
 /* value: T_raw o ganancia (temp), V (pH, turbidez), K (TDS), k (batería) */
-#define JSON_DEC_ACK_VALUE 4
+#define JSON_DEC_ACK_VALOR 4
 
 /**
  * @brief Serializa y libera el objeto.
  */
-static char *json_a_texto(cJSON *root)
+static char *json_a_texto(cJSON *raiz)
 {
-    char *txt = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    char *txt = cJSON_PrintUnformatted(raiz);
+    cJSON_Delete(raiz);
     return txt;
 }
 
-static const char *mqtt_calib_sensor_name(calib_sensor_t sensor)
+static const char *json_nombre_sensor(calib_sensor_t sensor)
 {
     switch (sensor) {
         case CALIB_SENSOR_TEMP: return "temp";
@@ -71,20 +71,20 @@ static const char *mqtt_calib_sensor_name(calib_sensor_t sensor)
     return "?";
 }
 
-static const char *mqtt_calib_action_name(calib_action_t action)
+static const char *json_nombre_accion(calib_accion_t accion)
 {
-    switch (action) {
-        case CALIB_ACTION_POINT:  return "point";
-        case CALIB_ACTION_RESET:  return "reset";
-        case CALIB_ACTION_CANCEL: return "cancel";
+    switch (accion) {
+        case CALIB_ACCION_PUNTO:  return "point";
+        case CALIB_ACCION_RESTAURAR:  return "reset";
+        case CALIB_ACCION_CANCELAR: return "cancel";
     }
     return "?";
 }
 
-static const char *mqtt_calib_err_text(calib_err_t err)
+static const char *json_texto_error(calib_error_t err)
 {
     switch (err) {
-        case CALIB_ERR_NONE:            return "";
+        case CALIB_ERR_NINGUNO:            return "";
         case CALIB_ERR_SISTEMA:         return "sistema en error";
         case CALIB_ERR_OCUPADO:         return "ocupado";
         case CALIB_ERR_SESION_TEMP:     return "sesion abierta de temperatura";
@@ -108,81 +108,81 @@ static const char *mqtt_calib_err_text(calib_err_t err)
 /**
  * @brief Punto como valor JSON: número en pH, texto en temperatura y turbidez.
  */
-static cJSON *mqtt_point_json(calib_point_t point)
+static cJSON *json_punto(calib_punto_t punto)
 {
-    switch (point) {
-        case CALIB_POINT_TEMP_BAJO:  return cJSON_CreateString("bajo");
-        case CALIB_POINT_TEMP_ALTO:  return cJSON_CreateString("alto");
-        case CALIB_POINT_PH_4:       return cJSON_CreateNumber(4);
-        case CALIB_POINT_PH_7:       return cJSON_CreateNumber(7);
-        case CALIB_POINT_PH_10:      return cJSON_CreateNumber(10);
-        case CALIB_POINT_TURB_CLEAR: return cJSON_CreateString("clear");
-        case CALIB_POINT_NONE:       break;
+    switch (punto) {
+        case CALIB_PUNTO_TEMP_BAJO:  return cJSON_CreateString("bajo");
+        case CALIB_PUNTO_TEMP_ALTO:  return cJSON_CreateString("alto");
+        case CALIB_PUNTO_PH_4:       return cJSON_CreateNumber(4);
+        case CALIB_PUNTO_PH_7:       return cJSON_CreateNumber(7);
+        case CALIB_PUNTO_PH_10:      return cJSON_CreateNumber(10);
+        case CALIB_PUNTO_TURB_LIMPIA: return cJSON_CreateString("clear");
+        case CALIB_PUNTO_NINGUNO:       break;
     }
     return NULL;
 }
 
-static void mqtt_add_points(cJSON *root, const char *name, uint8_t mask)
+static void json_agregar_puntos(cJSON *raiz, const char *nombre, uint8_t mascara)
 {
-    cJSON *arr = cJSON_AddArrayToObject(root, name);
-    for (size_t i = 0; arr != NULL && i < sizeof(CALIB_POINT_ORDER) / sizeof(CALIB_POINT_ORDER[0]); i++) {
-        if (mask & CALIB_POINT_BIT(CALIB_POINT_ORDER[i])) {
-            cJSON_AddItemToArray(arr, mqtt_point_json(CALIB_POINT_ORDER[i]));
+    cJSON *arreglo = cJSON_AddArrayToObject(raiz, nombre);
+    for (size_t i = 0; arreglo != NULL && i < sizeof(CALIB_PUNTOS_ORDEN) / sizeof(CALIB_PUNTOS_ORDEN[0]); i++) {
+        if (mascara & CALIB_PUNTO_BIT(CALIB_PUNTOS_ORDEN[i])) {
+            cJSON_AddItemToArray(arreglo, json_punto(CALIB_PUNTOS_ORDEN[i]));
         }
     }
 }
 
-static void mqtt_add_number(cJSON *root, const char *name, float v, int dec)
+static void json_agregar_numero(cJSON *raiz, const char *nombre, float v, int dec)
 {
-    double scale = pow(10.0, dec);
-    cJSON_AddNumberToObject(root, name, round((double)v * scale) / scale);
+    double escala = pow(10.0, dec);
+    cJSON_AddNumberToObject(raiz, nombre, round((double)v * escala) / escala);
 }
 
-static void mqtt_add_number_if(cJSON *root, const char *name, float v, int dec)
+static void json_agregar_numero_si(cJSON *raiz, const char *nombre, float v, int dec)
 {
-    if (name != NULL && !isnan(v)) {
-        mqtt_add_number(root, name, v, dec);
+    if (nombre != NULL && !isnan(v)) {
+        json_agregar_numero(raiz, nombre, v, dec);
     }
 }
 
-static void mqtt_add_number_or_null(cJSON *root, const char *name, float v, int dec, bool valid)
+static void json_agregar_numero_o_null(cJSON *raiz, const char *nombre, float v, int dec, bool valida)
 {
-    if (valid) {
-        mqtt_add_number(root, name, v, dec);
+    if (valida) {
+        json_agregar_numero(raiz, nombre, v, dec);
     } else {
-        cJSON_AddNullToObject(root, name);
+        cJSON_AddNullToObject(raiz, nombre);
     }
 }
 
-static bool mqtt_parse_calib_point(const cJSON *root, calib_cmd_t *cmd, calib_err_t *err)
+static bool json_leer_punto(const cJSON *raiz, calib_comando_t *cmd, calib_error_t *err)
 {
-    const cJSON *point = cJSON_GetObjectItem(root, "point");
-    const cJSON *ref = cJSON_GetObjectItem(root, "ref");
-    const cJSON *ec = cJSON_GetObjectItem(root, "ec");
-    const cJSON *v = cJSON_GetObjectItem(root, "v");
+    const cJSON *punto = cJSON_GetObjectItem(raiz, "point");
+    const cJSON *ref = cJSON_GetObjectItem(raiz, "ref");
+    const cJSON *ec = cJSON_GetObjectItem(raiz, "ec");
+    const cJSON *v = cJSON_GetObjectItem(raiz, "v");
 
     switch (cmd->sensor) {
         case CALIB_SENSOR_TEMP:
-            if (cJSON_IsString(point) && strcmp(point->valuestring, "bajo") == 0) {
-                cmd->point = CALIB_POINT_TEMP_BAJO;
+            if (cJSON_IsString(punto) && strcmp(punto->valuestring, "bajo") == 0) {
+                cmd->punto = CALIB_PUNTO_TEMP_BAJO;
                 return true;
             }
-            if (cJSON_IsString(point) && strcmp(point->valuestring, "alto") == 0 && cJSON_IsNumber(ref)) {
-                cmd->point = CALIB_POINT_TEMP_ALTO;
+            if (cJSON_IsString(punto) && strcmp(punto->valuestring, "alto") == 0 && cJSON_IsNumber(ref)) {
+                cmd->punto = CALIB_PUNTO_TEMP_ALTO;
                 cmd->ref = (float)ref->valuedouble;
                 return true;
             }
             return false;
         case CALIB_SENSOR_PH:
-            if (!cJSON_IsNumber(point)) {
+            if (!cJSON_IsNumber(punto)) {
                 return false;
             }
-            if (point->valuedouble == 4.0) {
-                cmd->point = CALIB_POINT_PH_4;
-            } else if (point->valuedouble == 7.0) {
-                cmd->point = CALIB_POINT_PH_7;
-            } else if (point->valuedouble == 10.0) {
-                cmd->point = CALIB_POINT_PH_10;
+            if (punto->valuedouble == 4.0) {
+                cmd->punto = CALIB_PUNTO_PH_4;
+            } else if (punto->valuedouble == 7.0) {
+                cmd->punto = CALIB_PUNTO_PH_7;
+            } else if (punto->valuedouble == 10.0) {
+                cmd->punto = CALIB_PUNTO_PH_10;
             } else {
                 *err = CALIB_ERR_PUNTO_INVALIDO;
             }
@@ -194,10 +194,10 @@ static bool mqtt_parse_calib_point(const cJSON *root, calib_cmd_t *cmd, calib_er
             cmd->ref = (float)ec->valuedouble;
             return true;
         case CALIB_SENSOR_TURB:
-            cmd->point = CALIB_POINT_TURB_CLEAR;
-            return cJSON_IsString(point) && strcmp(point->valuestring, "clear") == 0;
+            cmd->punto = CALIB_PUNTO_TURB_LIMPIA;
+            return cJSON_IsString(punto) && strcmp(punto->valuestring, "clear") == 0;
         case CALIB_SENSOR_BAT:
-            cmd->ref = CALIB_BAT_V_DEF;
+            cmd->ref = CALIB_BAT_V_REF_DEFECTO;
             if (v == NULL) {
                 return true;
             }
@@ -210,98 +210,98 @@ static bool mqtt_parse_calib_point(const cJSON *root, calib_cmd_t *cmd, calib_er
 /**
  * @brief Agrega "ts" (ms Unix) a partir del instante monotónico de la medición.
  */
-static void mqtt_add_ts(cJSON *root, int64_t t_us)
+static void json_agregar_ts(cJSON *raiz, int64_t t_us)
 {
     int64_t unix_ms;
     if (srv_hora_unix_ms(t_us, &unix_ms)) {
-        cJSON_AddNumberToObject(root, "ts", (double)unix_ms);
+        cJSON_AddNumberToObject(raiz, "ts", (double)unix_ms);
     }
 }
 
-char *mqtt_json_sensores(const sensor_data_t *s)
+char *mqtt_json_sensores(const msg_sensor_t *s)
 {
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
-    mqtt_add_ts(root, s->t_us);
-    mqtt_add_number_or_null(root, "temp_c", s->temperatura_c, JSON_DEC_TEMP, s->valid_temp);
-    mqtt_add_number_or_null(root, "ph", s->ph, JSON_DEC_PH, s->valid_ph);
-    mqtt_add_number_or_null(root, "tds_ppm", s->tds_ppm, JSON_DEC_PPM, s->valid_tds);
-    mqtt_add_number_or_null(root, "ntu", s->turbidez_ntu, JSON_DEC_NTU, s->valid_ntu);
-    cJSON_AddBoolToObject(root, "tds_saturado", s->tds_saturado);
-    cJSON_AddBoolToObject(root, "valid_temp", s->valid_temp);
-    cJSON_AddBoolToObject(root, "valid_ph", s->valid_ph);
-    cJSON_AddBoolToObject(root, "valid_tds", s->valid_tds);
-    cJSON_AddBoolToObject(root, "valid_ntu", s->valid_ntu);
-    cJSON_AddBoolToObject(root, "valid", s->valid);
-    return json_a_texto(root);
+    json_agregar_ts(raiz, s->t_us);
+    json_agregar_numero_o_null(raiz, "temp_c", s->temperatura_c, JSON_DEC_TEMP, s->valida_temp);
+    json_agregar_numero_o_null(raiz, "ph", s->ph, JSON_DEC_PH, s->valida_ph);
+    json_agregar_numero_o_null(raiz, "tds_ppm", s->tds_ppm, JSON_DEC_PPM, s->valida_tds);
+    json_agregar_numero_o_null(raiz, "ntu", s->turbidez_ntu, JSON_DEC_NTU, s->valida_ntu);
+    cJSON_AddBoolToObject(raiz, "tds_saturado", s->tds_saturado);
+    cJSON_AddBoolToObject(raiz, "valid_temp", s->valida_temp);
+    cJSON_AddBoolToObject(raiz, "valid_ph", s->valida_ph);
+    cJSON_AddBoolToObject(raiz, "valid_tds", s->valida_tds);
+    cJSON_AddBoolToObject(raiz, "valid_ntu", s->valida_ntu);
+    cJSON_AddBoolToObject(raiz, "valid", s->valida);
+    return json_a_texto(raiz);
 }
 
-char *mqtt_json_crudos(const sensor_data_t *s)
+char *mqtt_json_crudos(const msg_sensor_t *s)
 {
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
-    mqtt_add_ts(root, s->t_us);
-    mqtt_add_number_or_null(root, "temp_raw_c", s->temp_raw_c, JSON_DEC_TEMP, s->valid_temp);
-    mqtt_add_number_or_null(root, "v_ph", s->v_ph, JSON_DEC_V, s->valid_ph);
-    mqtt_add_number_or_null(root, "v_tds", s->v_tds, JSON_DEC_V, s->valid_tds);
-    mqtt_add_number_or_null(root, "v_turb", s->v_turb, JSON_DEC_V, s->valid_ntu);
-    return json_a_texto(root);
+    json_agregar_ts(raiz, s->t_us);
+    json_agregar_numero_o_null(raiz, "temp_raw_c", s->temp_cruda_c, JSON_DEC_TEMP, s->valida_temp);
+    json_agregar_numero_o_null(raiz, "v_ph", s->v_ph, JSON_DEC_V, s->valida_ph);
+    json_agregar_numero_o_null(raiz, "v_tds", s->v_tds, JSON_DEC_V, s->valida_tds);
+    json_agregar_numero_o_null(raiz, "v_turb", s->v_turb, JSON_DEC_V, s->valida_ntu);
+    return json_a_texto(raiz);
 }
 
-char *mqtt_json_alimentacion(const power_event_t *p)
+char *mqtt_json_alimentacion(const msg_alim_t *p)
 {
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
-    mqtt_add_ts(root, p->t_us);
-    mqtt_add_number(root, "v", p->battery_voltage, JSON_DEC_V);
-    cJSON_AddNumberToObject(root, "pct", p->battery_percent);
-    cJSON_AddBoolToObject(root, "charging", p->charging);
-    cJSON_AddBoolToObject(root, "present", p->present);
-    cJSON_AddBoolToObject(root, "valid", p->valid);
-    return json_a_texto(root);
+    json_agregar_ts(raiz, p->t_us);
+    json_agregar_numero(raiz, "v", p->tension_bat_v, JSON_DEC_V);
+    cJSON_AddNumberToObject(raiz, "pct", p->porcentaje_bat);
+    cJSON_AddBoolToObject(raiz, "charging", p->alim_externa);
+    cJSON_AddBoolToObject(raiz, "present", p->bat_presente);
+    cJSON_AddBoolToObject(raiz, "valid", p->valida);
+    return json_a_texto(raiz);
 }
 
 char *mqtt_json_calib_ack(const calib_ack_t *a)
 {
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
-    cJSON_AddStringToObject(root, "sensor", mqtt_calib_sensor_name(a->cmd.sensor));
-    cJSON_AddStringToObject(root, "action", mqtt_calib_action_name(a->cmd.action));
-    cJSON *point = mqtt_point_json(a->cmd.point);
-    if (point != NULL) {
-        cJSON_AddItemToObject(root, "point", point);
+    cJSON_AddStringToObject(raiz, "sensor", json_nombre_sensor(a->cmd.sensor));
+    cJSON_AddStringToObject(raiz, "action", json_nombre_accion(a->cmd.accion));
+    cJSON *punto = json_punto(a->cmd.punto);
+    if (punto != NULL) {
+        cJSON_AddItemToObject(raiz, "point", punto);
     }
 
     if (a->esperando) {
-        cJSON_AddStringToObject(root, "estado", "esperando");
+        cJSON_AddStringToObject(raiz, "estado", "esperando");
     } else {
-        cJSON_AddBoolToObject(root, "ok", a->ok);
+        cJSON_AddBoolToObject(raiz, "ok", a->ok);
         if (!a->ok) {
-            cJSON_AddStringToObject(root, "error", mqtt_calib_err_text(a->err));
+            cJSON_AddStringToObject(raiz, "error", json_texto_error(a->err));
         }
-        mqtt_add_number_if(root, "value", a->value, JSON_DEC_ACK_VALUE);
+        json_agregar_numero_si(raiz, "value", a->valor, JSON_DEC_ACK_VALOR);
         for (int i = 0; i < CALIB_ACK_AUX_N; i++) {
-            mqtt_add_number_if(root, CALIB_AUX_NAMES[a->cmd.sensor][i], a->aux[i], CALIB_AUX_DEC[a->cmd.sensor][i]);
+            json_agregar_numero_si(raiz, CALIB_AUX_NOMBRES[a->cmd.sensor][i], a->aux[i], CALIB_AUX_DEC[a->cmd.sensor][i]);
         }
-        mqtt_add_number_if(root, "temp", a->temp, JSON_DEC_TEMP);
-        if (a->has_faltan) {
-            mqtt_add_points(root, "faltan", a->faltan);
+        json_agregar_numero_si(raiz, "temp", a->temp, JSON_DEC_TEMP);
+        if (a->hay_faltan) {
+            json_agregar_puntos(raiz, "faltan", a->faltan);
         }
     }
-    return json_a_texto(root);
+    return json_a_texto(raiz);
 }
 
-static cJSON *mqtt_add_calib_obj(cJSON *root, const char *name, bool calibrado)
+static cJSON *json_agregar_obj_calib(cJSON *raiz, const char *nombre, bool calibrado)
 {
-    cJSON *obj = cJSON_AddObjectToObject(root, name);
+    cJSON *obj = cJSON_AddObjectToObject(raiz, nombre);
     if (obj != NULL) {
         cJSON_AddBoolToObject(obj, "calibrado", calibrado);
     }
@@ -313,56 +313,56 @@ char *mqtt_json_calib_estado(const calib_estado_sensor_t *e, const calib_estado_
     if (e == NULL && bat == NULL) {
         return NULL;
     }
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
     if (e != NULL) {
-        cJSON *o = mqtt_add_calib_obj(root, "temp", e->temp.calibrado);
-        mqtt_add_number_if(o, "ganancia", e->temp.ganancia, JSON_DEC_CONST);
-        mqtt_add_number_if(o, "offset_c", e->temp.offset_c, JSON_DEC_TEMP);
+        cJSON *o = json_agregar_obj_calib(raiz, "temp", e->temp.calibrado);
+        json_agregar_numero_si(o, "ganancia", e->temp.ganancia, JSON_DEC_CONST);
+        json_agregar_numero_si(o, "offset_c", e->temp.offset_c, JSON_DEC_TEMP);
 
-        o = mqtt_add_calib_obj(root, "ph", e->ph.calibrado);
-        mqtt_add_number_if(o, "tension_ph7_v", e->ph.tension_ph7_v, JSON_DEC_V);
-        mqtt_add_number_if(o, "pendiente_acida_v_ph", e->ph.pendiente_acida_v_ph, JSON_DEC_SLOPE);
-        mqtt_add_number_if(o, "pendiente_basica_v_ph", e->ph.pendiente_basica_v_ph, JSON_DEC_SLOPE);
-        mqtt_add_number_if(o, "pct_acida", e->ph.pct_acida, JSON_DEC_PCT);
-        mqtt_add_number_if(o, "pct_basica", e->ph.pct_basica, JSON_DEC_PCT);
+        o = json_agregar_obj_calib(raiz, "ph", e->ph.calibrado);
+        json_agregar_numero_si(o, "tension_ph7_v", e->ph.tension_ph7_v, JSON_DEC_V);
+        json_agregar_numero_si(o, "pendiente_acida_v_ph", e->ph.pendiente_acida_v_ph, JSON_DEC_PENDIENTE);
+        json_agregar_numero_si(o, "pendiente_basica_v_ph", e->ph.pendiente_basica_v_ph, JSON_DEC_PENDIENTE);
+        json_agregar_numero_si(o, "pct_acida", e->ph.pct_acida, JSON_DEC_PCT);
+        json_agregar_numero_si(o, "pct_basica", e->ph.pct_basica, JSON_DEC_PCT);
 
-        o = mqtt_add_calib_obj(root, "tds", e->tds.calibrado);
-        mqtt_add_number_if(o, "constante_k", e->tds.constante_k, JSON_DEC_CONST);
+        o = json_agregar_obj_calib(raiz, "tds", e->tds.calibrado);
+        json_agregar_numero_si(o, "constante_k", e->tds.constante_k, JSON_DEC_CONST);
 
-        o = mqtt_add_calib_obj(root, "turb", e->turb.calibrado);
-        mqtt_add_number_if(o, "tension_agua_limpia_v", e->turb.tension_agua_limpia_v, JSON_DEC_V);
+        o = json_agregar_obj_calib(raiz, "turb", e->turb.calibrado);
+        json_agregar_numero_si(o, "tension_agua_limpia_v", e->turb.tension_agua_limpia_v, JSON_DEC_V);
     }
     if (bat != NULL) {
-        cJSON *o = mqtt_add_calib_obj(root, "bat", bat->calibrado);
-        mqtt_add_number_if(o, "factor_k", bat->factor_k, JSON_DEC_CONST);
+        cJSON *o = json_agregar_obj_calib(raiz, "bat", bat->calibrado);
+        json_agregar_numero_si(o, "factor_k", bat->factor_k, JSON_DEC_CONST);
     }
     if (e != NULL && e->sesion.abierta) {
-        cJSON *o = cJSON_AddObjectToObject(root, "sesion");
+        cJSON *o = cJSON_AddObjectToObject(raiz, "sesion");
         if (o != NULL) {
-            cJSON_AddStringToObject(o, "sensor", mqtt_calib_sensor_name(e->sesion.sensor));
-            mqtt_add_points(o, "puntos", e->sesion.puntos);
+            cJSON_AddStringToObject(o, "sensor", json_nombre_sensor(e->sesion.sensor));
+            json_agregar_puntos(o, "puntos", e->sesion.puntos);
         }
     }
-    return json_a_texto(root);
+    return json_a_texto(raiz);
 }
 
 char *mqtt_json_sistema(const msg_sistema_t *m)
 {
     static const char *const ESTADOS[] = {
-        [SYSTEM_STATE_ACTIVO] = "activo",
-        [SYSTEM_STATE_BAT_BAJA] = "bat_baja",
-        [SYSTEM_STATE_ERROR] = "error",
+        [SISTEMA_ACTIVO] = "activo",
+        [SISTEMA_BAT_BAJA] = "bat_baja",
+        [SISTEMA_ERROR] = "error",
     };
-    cJSON *root = cJSON_CreateObject();
-    if (root == NULL) {
+    cJSON *raiz = cJSON_CreateObject();
+    if (raiz == NULL) {
         return NULL;
     }
-    cJSON_AddStringToObject(root, "estado", (m->estado <= SYSTEM_STATE_ERROR) ? ESTADOS[m->estado] : "?");
-    cJSON_AddStringToObject(root, "alimentacion", m->alimentacion_externa ? "externa" : "bateria");
-    cJSON *fallas = cJSON_AddArrayToObject(root, "fallas");
+    cJSON_AddStringToObject(raiz, "estado", (m->estado <= SISTEMA_ERROR) ? ESTADOS[m->estado] : "?");
+    cJSON_AddStringToObject(raiz, "alimentacion", m->alim_externa ? "externa" : "bateria");
+    cJSON *fallas = cJSON_AddArrayToObject(raiz, "fallas");
     if (fallas != NULL) {
         if (m->falla_adc) {
             cJSON_AddItemToArray(fallas, cJSON_CreateString("adc"));
@@ -374,25 +374,25 @@ char *mqtt_json_sistema(const msg_sistema_t *m)
             cJSON_AddItemToArray(fallas, cJSON_CreateString("display"));
         }
     }
-    return json_a_texto(root);
+    return json_a_texto(raiz);
 }
 
-bool mqtt_json_parse_calib(const char *data, int len, calib_cmd_t *cmd, calib_err_t *err)
+bool mqtt_json_leer_comando(const char *datos, int len, calib_comando_t *cmd, calib_error_t *err)
 {
-    cJSON *root = cJSON_ParseWithLength(data, len);
-    if (root == NULL) {
+    cJSON *raiz = cJSON_ParseWithLength(datos, len);
+    if (raiz == NULL) {
         return false;
     }
 
-    *cmd = (calib_cmd_t){ .point = CALIB_POINT_NONE, .ref = 0.0f };
-    *err = CALIB_ERR_NONE;
+    *cmd = (calib_comando_t){ .punto = CALIB_PUNTO_NINGUNO, .ref = 0.0f };
+    *err = CALIB_ERR_NINGUNO;
     bool ok = false;
-    const cJSON *sensor = cJSON_GetObjectItem(root, "sensor");
-    const cJSON *action = cJSON_GetObjectItem(root, "action");
+    const cJSON *sensor = cJSON_GetObjectItem(raiz, "sensor");
+    const cJSON *accion = cJSON_GetObjectItem(raiz, "action");
 
     if (cJSON_IsString(sensor)) {
         for (int i = 0; i < CALIB_SENSOR_N; i++) {
-            if (strcmp(sensor->valuestring, mqtt_calib_sensor_name((calib_sensor_t)i)) == 0) {
+            if (strcmp(sensor->valuestring, json_nombre_sensor((calib_sensor_t)i)) == 0) {
                 cmd->sensor = (calib_sensor_t)i;
                 ok = true;
                 break;
@@ -401,20 +401,20 @@ bool mqtt_json_parse_calib(const char *data, int len, calib_cmd_t *cmd, calib_er
     }
 
     if (ok) {
-        if (action == NULL || (cJSON_IsString(action) && strcmp(action->valuestring, "point") == 0)) {
-            cmd->action = CALIB_ACTION_POINT;
-            ok = mqtt_parse_calib_point(root, cmd, err);
-        } else if (cJSON_IsString(action) && strcmp(action->valuestring, "reset") == 0) {
-            cmd->action = CALIB_ACTION_RESET;
-        } else if (cJSON_IsString(action) && strcmp(action->valuestring, "cancel") == 0 &&
+        if (accion == NULL || (cJSON_IsString(accion) && strcmp(accion->valuestring, "point") == 0)) {
+            cmd->accion = CALIB_ACCION_PUNTO;
+            ok = json_leer_punto(raiz, cmd, err);
+        } else if (cJSON_IsString(accion) && strcmp(accion->valuestring, "reset") == 0) {
+            cmd->accion = CALIB_ACCION_RESTAURAR;
+        } else if (cJSON_IsString(accion) && strcmp(accion->valuestring, "cancel") == 0 &&
                    cmd->sensor != CALIB_SENSOR_BAT) {
-            cmd->action = CALIB_ACTION_CANCEL;
+            cmd->accion = CALIB_ACCION_CANCELAR;
         } else {
             ok = false;
         }
     }
 
-    cJSON_Delete(root);
+    cJSON_Delete(raiz);
     return ok;
 }
 

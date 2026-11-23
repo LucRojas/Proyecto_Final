@@ -31,7 +31,7 @@
  * @param arg_ptr Puntero a datos asociados al mensaje.
  * @return 1 si la operación fue exitosa, 0 si ocurrió un error.
  */
-uint8_t u8g2_esp32_i2c_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
+uint8_t drv_u8g2_cb_i2c(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
 
 /**
  * @brief Callback de U8G2 para retardos (no hay GPIO de control que manejar).
@@ -42,6 +42,6 @@ uint8_t u8g2_esp32_i2c_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void 
  * @param arg_ptr Puntero a datos asociados al mensaje.
  * @return 1 si el mensaje se atendió, 0 si no corresponde.
  */
-uint8_t u8g2_esp32_gpio_and_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
+uint8_t drv_u8g2_cb_delay(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr);
 
 #endif /* DRV_U8G2_H_ */

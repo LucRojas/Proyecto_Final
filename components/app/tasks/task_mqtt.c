@@ -15,9 +15,9 @@
  *
  * Contrato de tópicos (device id = CONFIG_DISPOSITIVO_ID, por defecto "agua01"):
  *   ca/agua01/estado                    -> "online"/"offline" (LWT, QoS1, retenido)
- *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valid_temp, valid_ph,
- *                                           valid_tds, valid_ntu, valid} (null si la lectura falló)
- *   ca/agua01/telemetria/crudos         -> {ts, temp_raw_c, v_ph, v_tds, v_turb} (null si la lectura falló)
+ *   ca/agua01/telemetria/sensores       -> {ts, temp_c, ph, tds_ppm, ntu, tds_saturado, valida_temp, valida_ph,
+ *                                           valida_tds, valida_ntu, valid} (null si la lectura falló)
+ *   ca/agua01/telemetria/crudos         -> {ts, temp_cruda_c, v_ph, v_tds, v_turb} (null si la lectura falló)
  *   ca/agua01/telemetria/alimentacion   -> {ts, v, pct, charging, present, valid}
  *   ca/agua01/cmd/calibracion           <- {"sensor":"temp","point":"bajo"} | {"sensor":"temp","point":"alto","ref":39.6}
  *                                          | {"sensor":"ph","point":4|7|10} | {"sensor":"tds","ec":1413}
@@ -38,7 +38,7 @@
 #include "task_mqtt.h"
 #include "app_ipc.h"
 #include "msg_sensor.h"
-#include "msg_power.h"
+#include "msg_alim.h"
 #include "msg_calib.h"
 #include "msg_sistema.h"
 #include "mqtt_json.h"
@@ -55,44 +55,44 @@
 
 #include <string.h>
 
-#define DEVICE_ID CONFIG_DISPOSITIVO_ID
+#define DISPOSITIVO_ID CONFIG_DISPOSITIVO_ID
 
-#define TOPIC_STATUS    "ca/" DEVICE_ID "/estado"
-#define TOPIC_SENSORS   "ca/" DEVICE_ID "/telemetria/sensores"
-#define TOPIC_RAW       "ca/" DEVICE_ID "/telemetria/crudos"
-#define TOPIC_POWER     "ca/" DEVICE_ID "/telemetria/alimentacion"
-#define TOPIC_CALIB     "ca/" DEVICE_ID "/cmd/calibracion"
-#define TOPIC_CALIB_ACK "ca/" DEVICE_ID "/cmd/calibracion/respuesta"
-#define TOPIC_CALIB_EST "ca/" DEVICE_ID "/calibracion/estado"
-#define TOPIC_SISTEMA   "ca/" DEVICE_ID "/sistema"
+#define TOPICO_ESTADO    "ca/" DISPOSITIVO_ID "/estado"
+#define TOPICO_SENSORES   "ca/" DISPOSITIVO_ID "/telemetria/sensores"
+#define TOPICO_CRUDOS       "ca/" DISPOSITIVO_ID "/telemetria/crudos"
+#define TOPICO_ALIM     "ca/" DISPOSITIVO_ID "/telemetria/alimentacion"
+#define TOPICO_CALIB     "ca/" DISPOSITIVO_ID "/cmd/calibracion"
+#define TOPICO_CALIB_ACK "ca/" DISPOSITIVO_ID "/cmd/calibracion/respuesta"
+#define TOPICO_CALIB_ESTADO "ca/" DISPOSITIVO_ID "/calibracion/estado"
+#define TOPICO_SISTEMA   "ca/" DISPOSITIVO_ID "/sistema"
 
-#define MQTT_STATUS_OFFLINE "offline"
-#define MQTT_STATUS_ONLINE  "online"
+#define MQTT_ESTADO_OFFLINE "offline"
+#define MQTT_ESTADO_ONLINE  "online"
 
 
 static const char *TAG = "TASK_MQTT";
 
-static esp_mqtt_client_handle_t s_client;
-static volatile bool s_connected;
-static SemaphoreHandle_t s_conn_sem; /* conexión al broker: publicar el estado de calibración */
+static esp_mqtt_client_handle_t s_cliente;
+static volatile bool s_conectado;
+static SemaphoreHandle_t s_sem_conexion; /* conexión al broker: publicar el estado de calibración */
 
 static calib_estado_sensor_t s_estado_sensor;
 static calib_estado_bat_t s_estado_bat;
-static bool s_has_estado_sensor;
-static bool s_has_estado_bat;
+static bool s_hay_estado_sensor;
+static bool s_hay_estado_bat;
 static msg_sistema_t s_sistema;
-static bool s_has_sistema;
+static bool s_hay_sistema;
 
 /**
  * @brief Carga la configuración del broker desde NVS, con valores por defecto.
  */
-static void mqtt_load_cfg(char *uri, size_t uri_len,
-                          char *user, size_t user_len,
-                          char *pass, size_t pass_len)
+static void mqtt_cargar_config(char *uri, size_t uri_len,
+                          char *usuario, size_t usuario_len,
+                          char *clave, size_t clave_len)
 {
     strlcpy(uri, CONFIG_MQTT_URI_BROKER, uri_len);
-    strlcpy(user, MQTT_USER_DEFAULT, user_len);
-    strlcpy(pass, MQTT_PASS_DEFAULT, pass_len);
+    strlcpy(usuario, MQTT_USER_DEFAULT, usuario_len);
+    strlcpy(clave, MQTT_PASS_DEFAULT, clave_len);
 
     nvs_handle_t h;
     if (nvs_open("mqtt_cfg", NVS_READONLY, &h) != ESP_OK) {
@@ -102,53 +102,53 @@ static void mqtt_load_cfg(char *uri, size_t uri_len,
 
     size_t len = uri_len;
     nvs_get_str(h, "uri", uri, &len);
-    len = user_len;
-    nvs_get_str(h, "user", user, &len);
-    len = pass_len;
-    nvs_get_str(h, "pass", pass, &len);
+    len = usuario_len;
+    nvs_get_str(h, "user", usuario, &len);
+    len = clave_len;
+    nvs_get_str(h, "pass", clave, &len);
     nvs_close(h);
 }
 
 /**
  * @brief Publica un texto JSON en un tópico y lo libera.
  */
-static void mqtt_publicar(const char *topic, char *payload, int qos, int retain)
+static void mqtt_publicar(const char *topico, char *payload, int qos, int retain)
 {
     if (payload == NULL) {
         return;
     }
-    esp_mqtt_client_publish(s_client, topic, payload, 0, qos, retain);
+    esp_mqtt_client_publish(s_cliente, topico, payload, 0, qos, retain);
     mqtt_json_liberar(payload);
 }
 
 static void mqtt_publicar_estado_calib(void)
 {
-    if (!s_connected) {
+    if (!s_conectado) {
         return;
     }
-    mqtt_publicar(TOPIC_CALIB_EST, mqtt_json_calib_estado(s_has_estado_sensor ? &s_estado_sensor : NULL,
-                                                          s_has_estado_bat ? &s_estado_bat : NULL), 1, 1);
+    mqtt_publicar(TOPICO_CALIB_ESTADO, mqtt_json_calib_estado(s_hay_estado_sensor ? &s_estado_sensor : NULL,
+                                                          s_hay_estado_bat ? &s_estado_bat : NULL), 1, 1);
 }
 
 static void mqtt_publicar_sistema(void)
 {
-    if (s_connected && s_has_sistema) {
-        mqtt_publicar(TOPIC_SISTEMA, mqtt_json_sistema(&s_sistema), 1, 1);
+    if (s_conectado && s_hay_sistema) {
+        mqtt_publicar(TOPICO_SISTEMA, mqtt_json_sistema(&s_sistema), 1, 1);
     }
 }
 
-static void mqtt_reject_calib(const calib_cmd_t *cmd, calib_err_t err)
+static void mqtt_rechazar_calib(const calib_comando_t *cmd, calib_error_t err)
 {
     calib_ack_t ack;
     calib_ack_init(&ack, cmd);
     ack.err = err;
-    mqtt_publicar(TOPIC_CALIB_ACK, mqtt_json_calib_ack(&ack), 1, 0);
+    mqtt_publicar(TOPICO_CALIB_ACK, mqtt_json_calib_ack(&ack), 1, 0);
 }
 
-static void mqtt_handle_data(const esp_mqtt_event_handle_t event)
+static void mqtt_atender_datos(const esp_mqtt_event_handle_t event)
 {
-    if (event->topic_len != (int)strlen(TOPIC_CALIB) ||
-        strncmp(event->topic, TOPIC_CALIB, event->topic_len) != 0) {
+    if (event->topic_len != (int)strlen(TOPICO_CALIB) ||
+        strncmp(event->topic, TOPICO_CALIB, event->topic_len) != 0) {
         return;
     }
     if (event->current_data_offset != 0 || event->data_len != event->total_data_len) {
@@ -156,21 +156,21 @@ static void mqtt_handle_data(const esp_mqtt_event_handle_t event)
         return;
     }
 
-    calib_cmd_t cmd;
-    calib_err_t err;
-    if (!mqtt_json_parse_calib(event->data, event->data_len, &cmd, &err)) {
+    calib_comando_t cmd;
+    calib_error_t err;
+    if (!mqtt_json_leer_comando(event->data, event->data_len, &cmd, &err)) {
         ESP_LOGW(TAG, "Comando de calibracion invalido: %.*s", event->data_len, event->data);
-        esp_mqtt_client_publish(s_client, TOPIC_CALIB_ACK, MQTT_JSON_COMANDO_INVALIDO, 0, 1, 0);
+        esp_mqtt_client_publish(s_cliente, TOPICO_CALIB_ACK, MQTT_JSON_COMANDO_INVALIDO, 0, 1, 0);
         return;
     }
-    if (err != CALIB_ERR_NONE) {
-        mqtt_reject_calib(&cmd, err);
+    if (err != CALIB_ERR_NINGUNO) {
+        mqtt_rechazar_calib(&cmd, err);
         return;
     }
-    QueueHandle_t dest = (cmd.sensor == CALIB_SENSOR_BAT) ? calib_bat_queue : calib_cmd_queue;
-    if (xQueueSend(dest, &cmd, 0) != pdTRUE) {
+    QueueHandle_t destino = (cmd.sensor == CALIB_SENSOR_BAT) ? g_queue_calib_bat : g_queue_calib_sensor;
+    if (xQueueSend(destino, &cmd, 0) != pdTRUE) {
         ESP_LOGW(TAG, "Cola de calibracion llena, comando descartado");
-        mqtt_reject_calib(&cmd, CALIB_ERR_OCUPADO);
+        mqtt_rechazar_calib(&cmd, CALIB_ERR_OCUPADO);
     }
 }
 
@@ -195,7 +195,7 @@ static void mqtt_log_error(const esp_mqtt_error_codes_t *err)
     }
 }
 
-static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
+static void mqtt_evento_handler(void *handler_args, esp_event_base_t base,
                                int32_t event_id, void *event_data)
 {
     (void)handler_args;
@@ -203,17 +203,17 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
 
     switch ((esp_mqtt_event_id_t)event_id) {
         case MQTT_EVENT_CONNECTED:
-            s_connected = true;
-            esp_mqtt_client_publish(s_client, TOPIC_STATUS, MQTT_STATUS_ONLINE, 0, 1, 1);
-            esp_mqtt_client_subscribe(s_client, TOPIC_CALIB, 1);
-            xSemaphoreGive(s_conn_sem);
+            s_conectado = true;
+            esp_mqtt_client_publish(s_cliente, TOPICO_ESTADO, MQTT_ESTADO_ONLINE, 0, 1, 1);
+            esp_mqtt_client_subscribe(s_cliente, TOPICO_CALIB, 1);
+            xSemaphoreGive(s_sem_conexion);
             ESP_LOGI(TAG, "Conectado al broker MQTT");
             break;
         case MQTT_EVENT_DATA:
-            mqtt_handle_data((esp_mqtt_event_handle_t)event_data);
+            mqtt_atender_datos((esp_mqtt_event_handle_t)event_data);
             break;
         case MQTT_EVENT_DISCONNECTED:
-            s_connected = false;
+            s_conectado = false;
             ESP_LOGW(TAG, "Desconectado del broker MQTT");
             break;
         case MQTT_EVENT_ERROR:
@@ -224,79 +224,79 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base,
     }
 }
 
-static void mqtt_init_client(void)
+static void mqtt_iniciar_cliente(void)
 {
     static char uri[128];
-    static char user[48];
-    static char pass[64];
-    mqtt_load_cfg(uri, sizeof(uri), user, sizeof(user), pass, sizeof(pass));
+    static char usuario[48];
+    static char clave[64];
+    mqtt_cargar_config(uri, sizeof(uri), usuario, sizeof(usuario), clave, sizeof(clave));
 
-    s_conn_sem = xSemaphoreCreateBinary();
-    xQueueAddToSet(s_conn_sem, mqtt_queue_set);
+    s_sem_conexion = xSemaphoreCreateBinary();
+    xQueueAddToSet(s_sem_conexion, g_set_mqtt);
 
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = uri,
-        .credentials.client_id = DEVICE_ID,
+        .credentials.client_id = DISPOSITIVO_ID,
         .session.last_will = {
-            .topic = TOPIC_STATUS,
-            .msg = MQTT_STATUS_OFFLINE,
-            .msg_len = sizeof(MQTT_STATUS_OFFLINE) - 1,
+            .topic = TOPICO_ESTADO,
+            .msg = MQTT_ESTADO_OFFLINE,
+            .msg_len = sizeof(MQTT_ESTADO_OFFLINE) - 1,
             .qos = 1,
             .retain = 1,
         },
     };
-    if (user[0] != '\0') {
-        cfg.credentials.username = user;
-        cfg.credentials.authentication.password = pass;
+    if (usuario[0] != '\0') {
+        cfg.credentials.username = usuario;
+        cfg.credentials.authentication.password = clave;
     }
 
-    s_client = esp_mqtt_client_init(&cfg);
-    if (s_client == NULL) {
+    s_cliente = esp_mqtt_client_init(&cfg);
+    if (s_cliente == NULL) {
         ESP_LOGE(TAG, "No se pudo inicializar el cliente MQTT");
         return;
     }
-    esp_mqtt_client_register_event(s_client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
+    esp_mqtt_client_register_event(s_cliente, ESP_EVENT_ANY_ID, mqtt_evento_handler, NULL);
     ESP_LOGI(TAG, "Cliente MQTT configurado (%s)", uri);
 }
 
-static void mqtt_run(void)
+static void mqtt_ejecutar(void)
 {
-    QueueSetMemberHandle_t member = xQueueSelectFromSet(mqtt_queue_set, portMAX_DELAY);
+    QueueSetMemberHandle_t miembro = xQueueSelectFromSet(g_set_mqtt, portMAX_DELAY);
 
-    if (member == sensor_data_mqtt_queue) {
-        sensor_data_t sensors;
-        if (xQueueReceive(sensor_data_mqtt_queue, &sensors, 0) == pdTRUE && s_connected) {
-            mqtt_publicar(TOPIC_SENSORS, mqtt_json_sensores(&sensors), 0, 0);
-            mqtt_publicar(TOPIC_RAW, mqtt_json_crudos(&sensors), 0, 0);
+    if (miembro == g_queue_sensor_mqtt) {
+        msg_sensor_t sensores;
+        if (xQueueReceive(g_queue_sensor_mqtt, &sensores, 0) == pdTRUE && s_conectado) {
+            mqtt_publicar(TOPICO_SENSORES, mqtt_json_sensores(&sensores), 0, 0);
+            mqtt_publicar(TOPICO_CRUDOS, mqtt_json_crudos(&sensores), 0, 0);
         }
-    } else if (member == power_event_mqtt_queue) {
-        power_event_t power;
-        if (xQueueReceive(power_event_mqtt_queue, &power, 0) == pdTRUE && s_connected) {
-            mqtt_publicar(TOPIC_POWER, mqtt_json_alimentacion(&power), 0, 0);
+    } else if (miembro == g_queue_alim_mqtt) {
+        msg_alim_t alim;
+        if (xQueueReceive(g_queue_alim_mqtt, &alim, 0) == pdTRUE && s_conectado) {
+            mqtt_publicar(TOPICO_ALIM, mqtt_json_alimentacion(&alim), 0, 0);
         }
-    } else if (member == calib_ack_queue) {
+    } else if (miembro == g_queue_calib_ack) {
         calib_ack_t ack;
-        if (xQueueReceive(calib_ack_queue, &ack, 0) == pdTRUE && s_connected) {
-            mqtt_publicar(TOPIC_CALIB_ACK, mqtt_json_calib_ack(&ack), 1, 0);
+        if (xQueueReceive(g_queue_calib_ack, &ack, 0) == pdTRUE && s_conectado) {
+            mqtt_publicar(TOPICO_CALIB_ACK, mqtt_json_calib_ack(&ack), 1, 0);
         }
-    } else if (member == calib_estado_sensor_queue) {
-        if (xQueueReceive(calib_estado_sensor_queue, &s_estado_sensor, 0) == pdTRUE) {
-            s_has_estado_sensor = true;
+    } else if (miembro == g_queue_calib_estado_sensor) {
+        if (xQueueReceive(g_queue_calib_estado_sensor, &s_estado_sensor, 0) == pdTRUE) {
+            s_hay_estado_sensor = true;
             mqtt_publicar_estado_calib();
         }
-    } else if (member == calib_estado_bat_queue) {
-        if (xQueueReceive(calib_estado_bat_queue, &s_estado_bat, 0) == pdTRUE) {
-            s_has_estado_bat = true;
+    } else if (miembro == g_queue_calib_estado_bat) {
+        if (xQueueReceive(g_queue_calib_estado_bat, &s_estado_bat, 0) == pdTRUE) {
+            s_hay_estado_bat = true;
             mqtt_publicar_estado_calib();
         }
-    } else if (member == system_state_mqtt_queue) {
-        if (xQueueReceive(system_state_mqtt_queue, &s_sistema, 0) == pdTRUE) {
-            s_has_sistema = true;
+    } else if (miembro == g_queue_estado_mqtt) {
+        if (xQueueReceive(g_queue_estado_mqtt, &s_sistema, 0) == pdTRUE) {
+            s_hay_sistema = true;
             mqtt_publicar_sistema();
         }
-    } else if (member == s_conn_sem) {
+    } else if (miembro == s_sem_conexion) {
         /* Al (re)conectar se vuelven a publicar los estados retenidos. */
-        xSemaphoreTake(s_conn_sem, 0);
+        xSemaphoreTake(s_sem_conexion, 0);
         mqtt_publicar_estado_calib();
         mqtt_publicar_sistema();
     }
@@ -306,18 +306,18 @@ void task_mqtt(void *pvParameters)
 {
     (void)pvParameters;
 
-    mqtt_init_client();
-    if (s_client == NULL) {
+    mqtt_iniciar_cliente();
+    if (s_cliente == NULL) {
         vTaskDelete(NULL);
         return;
     }
 
     /* El cliente arranca con la primera conexión WiFi; después se reconecta solo ante cortes
      * de la red. Mientras tanto las colas retienen el último dato (buzones). */
-    xEventGroupWaitBits(system_state_event_group, CONNECT_BIT_WIFI, pdFALSE, pdTRUE, portMAX_DELAY);
-    esp_mqtt_client_start(s_client);
+    xEventGroupWaitBits(g_event_group_sistema, CONEXION_BIT_WIFI, pdFALSE, pdTRUE, portMAX_DELAY);
+    esp_mqtt_client_start(s_cliente);
 
     while (1) {
-        mqtt_run();
+        mqtt_ejecutar();
     }
 }

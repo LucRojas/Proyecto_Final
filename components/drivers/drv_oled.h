@@ -25,11 +25,11 @@
  *
  * @return u8g2_t* Puntero a la estructura U8G2 inicializada, o NULL si el display no responde.
  */
-u8g2_t* drv_oled_iniciar(void);
+u8g2_t* drv_oled_init(void);
 
 /**
  * @brief Envía el contenido del buffer al display.
  */
-void drv_oled_actualizar(void);
+void drv_oled_update(void);
 
 #endif /* DRV_OLED_H */

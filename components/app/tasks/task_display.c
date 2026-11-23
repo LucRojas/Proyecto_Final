@@ -2,7 +2,7 @@
  * @file task_display.c
  * @brief Tarea de administración del display OLED.
  *
- * Espera en display_queue_set (sensores, batería, conectividad y estado del sistema) y
+ * Espera en g_set_display (sensores, batería, conectividad y estado del sistema) y
  * redibuja solo cuando algo cambió. El timeout se usa únicamente mientras hay una
  * animación (pantalla de inicio o carga de batería); el resto del tiempo queda bloqueada.
  */
@@ -10,271 +10,271 @@
 #include "task_display.h"
 #include "app_ipc.h"
 #include "msg_sensor.h"
-#include "msg_power.h"
-#include "msg_connect.h"
+#include "msg_alim.h"
+#include "msg_conexion.h"
 #include "msg_sistema.h"
-#include "task_system.h"
+#include "task_sistema.h"
 #include "drv_oled.h"
 #include "u8g2.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <string.h>
 
-#define TASK_DISPLAY_SPLASH_STEP_MS    80
-#define TASK_DISPLAY_SPLASH_MIN_MS     3000 /* duración mínima de la pantalla de inicio */
-#define TASK_DISPLAY_CHARGE_STEP_MS    500
+#define DISPLAY_INICIO_PASO_MS    80
+#define DISPLAY_INICIO_MIN_MS     3000 /* duración mínima de la pantalla de inicio */
+#define DISPLAY_CARGA_PASO_MS    500
 
-#define DISPLAY_W           128
-#define DISPLAY_H           64
-#define DISPLAY_BAR_SEP_Y   11
-#define DISPLAY_TILE_W      64
-#define DISPLAY_TILE_TOP_Y  12
-#define DISPLAY_TILE_BOT_Y  38
-#define DISPLAY_TILE_SEP_Y  37
-#define DISPLAY_LABEL_DY    7
-#define DISPLAY_VALUE_DY    24
-#define DISPLAY_BAR_BASE_Y  10
+#define DISPLAY_ANCHO           128
+#define DISPLAY_ALTO           64
+#define DISPLAY_BARRA_SEP_Y   11
+#define DISPLAY_CELDA_ANCHO      64
+#define DISPLAY_CELDA_SUP_Y  12
+#define DISPLAY_CELDA_INF_Y  38
+#define DISPLAY_CELDA_SEP_Y  37
+#define DISPLAY_ETIQUETA_DY    7
+#define DISPLAY_VALOR_DY    24
+#define DISPLAY_BARRA_BASE_Y  10
 
 #define DISPLAY_WIFI_X      1
 #define DISPLAY_WIFI_Y      2
-#define DISPLAY_WIFI_W      15
-#define DISPLAY_WIFI_H      8
+#define DISPLAY_WIFI_ANCHO      15
+#define DISPLAY_WIFI_ALTO      8
 
-#define DISPLAY_TAG_X       22
+#define DISPLAY_AVISO_X       22
 
 #define DISPLAY_BAT_X       110
 #define DISPLAY_BAT_Y       2
-#define DISPLAY_BAT_W       16
-#define DISPLAY_BAT_H       8
-#define DISPLAY_BAT_FILL_W  (DISPLAY_BAT_W - 4)
-#define DISPLAY_BAT_STEP_W  3
+#define DISPLAY_BAT_ANCHO       16
+#define DISPLAY_BAT_ALTO       8
+#define DISPLAY_BAT_RELLENO_ANCHO  (DISPLAY_BAT_ANCHO - 4)
+#define DISPLAY_BAT_PASO_ANCHO  3
 
 #define DISPLAY_SPINNER_Y   42
 #define DISPLAY_SPINNER_R   8
 #define DISPLAY_SPINNER_LEN 78  /* ~110° (256 = 360°) */
 #define DISPLAY_SPINNER_INC 14
 
-#define DISPLAY_FONT_SMALL  u8g2_font_helvR08_tf
-#define DISPLAY_FONT_LABEL  u8g2_font_tiny5_tf
-#define DISPLAY_FONT_BAR    u8g2_font_helvB08_tr
-#define DISPLAY_FONT_TITLE  u8g2_font_helvB10_tr
-#define DISPLAY_FONT_VALUE  u8g2_font_helvB14_tn
+#define DISPLAY_FUENTE_CHICA  u8g2_font_helvR08_tf
+#define DISPLAY_FUENTE_ETIQUETA  u8g2_font_tiny5_tf
+#define DISPLAY_FUENTE_BARRA    u8g2_font_helvB08_tr
+#define DISPLAY_FUENTE_TITULO  u8g2_font_helvB10_tr
+#define DISPLAY_FUENTE_VALOR  u8g2_font_helvB14_tn
 
 static const char *TAG = "TASK_DISPLAY";
 
 typedef enum {
-    DISPLAY_STATE_SIN_DATOS = 0,
-    DISPLAY_STATE_ACTUALIZAR,
-    DISPLAY_STATE_ERROR,
-} display_state_t;
+    DISPLAY_SIN_DATOS = 0,
+    DISPLAY_ACTUALIZAR,
+    DISPLAY_ERROR,
+} display_estado_t;
 
-static display_state_t state;
-static u8g2_t *u8g2;
+static display_estado_t s_estado;
+static u8g2_t *s_u8g2;
 
-static sensor_data_t sensor;
-static power_event_t power;
-static connect_event_t conn;
-static bool have_sensor;
-static bool have_power;
-static bool have_conn;
-static system_state_t sys_state = SYSTEM_STATE_ACTIVO;
-static TickType_t splash_start;
-static uint8_t charge_step;
+static msg_sensor_t s_sensor;
+static msg_alim_t s_alim;
+static msg_conexion_t s_conexion;
+static bool s_hay_sensor;
+static bool s_hay_alim;
+static bool s_hay_conexion;
+static sistema_estado_t s_estado_sistema = SISTEMA_ACTIVO;
+static TickType_t s_inicio;
+static uint8_t s_paso_carga;
 
 /* abanico WiFi 15x8: contorno y relleno completo, bit 14 = columna izquierda */
-static const uint16_t wifi_outline[DISPLAY_WIFI_H] = {
+static const uint16_t WIFI_CONTORNO[DISPLAY_WIFI_ALTO] = {
     0x07F0, 0x180C, 0x1004, 0x0808, 0x0410, 0x0220, 0x0140, 0x0080,
 };
-static const uint16_t wifi_fill[DISPLAY_WIFI_H] = {
+static const uint16_t WIFI_RELLENO[DISPLAY_WIFI_ALTO] = {
     0x07F0, 0x1FFC, 0x1FFC, 0x0FF8, 0x07F0, 0x03E0, 0x01C0, 0x0080,
 };
-static const uint8_t wifi_fill_row[] = { DISPLAY_WIFI_H, 4, 2, 0 }; /* primera fila rellena por nivel */
+static const uint8_t WIFI_FILA_RELLENO[] = { DISPLAY_WIFI_ALTO, 4, 2, 0 }; /* primera fila rellena por nivel */
 
-static void display_text_centered(const char *s, int16_t cx, int16_t y)
+static void display_texto_centrado(const char *s, int16_t cx, int16_t y)
 {
-    u8g2_DrawUTF8(u8g2, cx - u8g2_GetUTF8Width(u8g2, s) / 2, y, s);
+    u8g2_DrawUTF8(s_u8g2, cx - u8g2_GetUTF8Width(s_u8g2, s) / 2, y, s);
 }
 
-static void display_draw_splash(uint8_t angle)
+static void display_dibujar_inicio(uint8_t angulo)
 {
-    const int16_t cx = DISPLAY_W / 2;
-    uint8_t end = angle + DISPLAY_SPINNER_LEN;
+    const int16_t cx = DISPLAY_ANCHO / 2;
+    uint8_t fin = angulo + DISPLAY_SPINNER_LEN;
 
-    u8g2_ClearBuffer(u8g2);
-    u8g2_SetFont(u8g2, DISPLAY_FONT_SMALL);
-    display_text_centered("MEDIDOR", cx, 11);
-    display_text_centered("INICIANDO", cx, 64);
-    u8g2_SetFont(u8g2, DISPLAY_FONT_TITLE);
-    display_text_centered("Calidad de agua", cx, 26);
+    u8g2_ClearBuffer(s_u8g2);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_CHICA);
+    display_texto_centrado("MEDIDOR", cx, 11);
+    display_texto_centrado("INICIANDO", cx, 64);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_TITULO);
+    display_texto_centrado("Calidad de agua", cx, 26);
 
-    u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R, angle, end);
-    u8g2_DrawArc(u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R - 1, angle, end);
-    drv_oled_actualizar();
+    u8g2_DrawArc(s_u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R, angulo, fin);
+    u8g2_DrawArc(s_u8g2, cx, DISPLAY_SPINNER_Y, DISPLAY_SPINNER_R - 1, angulo, fin);
+    drv_oled_update();
 }
 
-static bool display_init(void)
+static bool display_iniciar(void)
 {
-    state = DISPLAY_STATE_SIN_DATOS;
+    s_estado = DISPLAY_SIN_DATOS;
 
-    u8g2 = drv_oled_iniciar();
-    if (u8g2 == NULL) {
+    s_u8g2 = drv_oled_init();
+    if (s_u8g2 == NULL) {
         ESP_LOGE(TAG, "Error al inicializar el display: la tarea finaliza");
         return false;
     }
 
-    u8g2_SetFontMode(u8g2, 1);
-    display_draw_splash(0);
-    splash_start = xTaskGetTickCount();
+    u8g2_SetFontMode(s_u8g2, 1);
+    display_dibujar_inicio(0);
+    s_inicio = xTaskGetTickCount();
     return true;
 }
 
-static void display_draw_wifi(void)
+static void display_dibujar_wifi(void)
 {
     const int16_t x = DISPLAY_WIFI_X, y = DISPLAY_WIFI_Y;
 
-    if (have_conn && conn.aprovisionando) {
-        u8g2_SetFont(u8g2, DISPLAY_FONT_BAR);
-        u8g2_DrawStr(u8g2, x, DISPLAY_BAR_BASE_Y, "AP");
+    if (s_hay_conexion && s_conexion.aprovisionando) {
+        u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_BARRA);
+        u8g2_DrawStr(s_u8g2, x, DISPLAY_BARRA_BASE_Y, "AP");
         return;
     }
 
-    bool ok = have_conn && conn.conectado;
-    uint8_t nivel = ok ? conn.senal : 0;
+    bool ok = s_hay_conexion && s_conexion.conectado;
+    uint8_t nivel = ok ? s_conexion.senal : 0;
     if (nivel > 3) {
         nivel = 3;
     }
-    for (int16_t j = 0; j < DISPLAY_WIFI_H; j++) {
-        uint16_t row = j >= wifi_fill_row[nivel] ? wifi_fill[j] : wifi_outline[j];
-        for (int16_t i = 0; i < DISPLAY_WIFI_W; i++) {
-            if (row & (1u << (DISPLAY_WIFI_W - 1 - i))) {
-                u8g2_DrawPixel(u8g2, x + i, y + j);
+    for (int16_t j = 0; j < DISPLAY_WIFI_ALTO; j++) {
+        uint16_t fila = j >= WIFI_FILA_RELLENO[nivel] ? WIFI_RELLENO[j] : WIFI_CONTORNO[j];
+        for (int16_t i = 0; i < DISPLAY_WIFI_ANCHO; i++) {
+            if (fila & (1u << (DISPLAY_WIFI_ANCHO - 1 - i))) {
+                u8g2_DrawPixel(s_u8g2, x + i, y + j);
             }
         }
     }
 
     if (!ok) {
-        u8g2_SetDrawColor(u8g2, 0);
-        u8g2_DrawBox(u8g2, x + 10, y + 2, 7, 6);
-        u8g2_SetDrawColor(u8g2, 1);
-        u8g2_DrawLine(u8g2, x + 11, y + 3, x + 15, y + 7);
-        u8g2_DrawLine(u8g2, x + 15, y + 3, x + 11, y + 7);
+        u8g2_SetDrawColor(s_u8g2, 0);
+        u8g2_DrawBox(s_u8g2, x + 10, y + 2, 7, 6);
+        u8g2_SetDrawColor(s_u8g2, 1);
+        u8g2_DrawLine(s_u8g2, x + 11, y + 3, x + 15, y + 7);
+        u8g2_DrawLine(s_u8g2, x + 15, y + 3, x + 11, y + 7);
     }
 }
 
-static bool display_charging(void)
+static bool display_cargando(void)
 {
-    return have_power && power.valid && power.present && power.charging && power.battery_percent < 100;
+    return s_hay_alim && s_alim.valida && s_alim.bat_presente && s_alim.alim_externa && s_alim.porcentaje_bat < 100;
 }
 
-static void display_draw_battery(void)
+static void display_dibujar_bateria(void)
 {
     const int16_t x = DISPLAY_BAT_X, y = DISPLAY_BAT_Y;
     char txt[8];
 
-    if (!(have_power && power.valid && power.present)) {
+    if (!(s_hay_alim && s_alim.valida && s_alim.bat_presente)) {
         return;
     }
 
-    u8g2_DrawFrame(u8g2, x, y, DISPLAY_BAT_W, DISPLAY_BAT_H);
-    u8g2_DrawBox(u8g2, x + DISPLAY_BAT_W, y + 2, 2, DISPLAY_BAT_H - 4);
+    u8g2_DrawFrame(s_u8g2, x, y, DISPLAY_BAT_ANCHO, DISPLAY_BAT_ALTO);
+    u8g2_DrawBox(s_u8g2, x + DISPLAY_BAT_ANCHO, y + 2, 2, DISPLAY_BAT_ALTO - 4);
 
-    uint8_t w = (uint8_t)((power.battery_percent * DISPLAY_BAT_FILL_W + 50) / 100);
-    if (display_charging()) {
-        w = charge_step * DISPLAY_BAT_STEP_W;
+    uint8_t w = (uint8_t)((s_alim.porcentaje_bat * DISPLAY_BAT_RELLENO_ANCHO + 50) / 100);
+    if (display_cargando()) {
+        w = s_paso_carga * DISPLAY_BAT_PASO_ANCHO;
     }
     if (w > 0) {
-        u8g2_DrawBox(u8g2, x + 2, y + 2, w, DISPLAY_BAT_H - 4);
+        u8g2_DrawBox(s_u8g2, x + 2, y + 2, w, DISPLAY_BAT_ALTO - 4);
     }
 
-    snprintf(txt, sizeof(txt), "%u%%", power.battery_percent);
-    u8g2_SetFont(u8g2, DISPLAY_FONT_BAR);
-    u8g2_DrawStr(u8g2, x - 3 - u8g2_GetStrWidth(u8g2, txt), DISPLAY_BAR_BASE_Y, txt);
+    snprintf(txt, sizeof(txt), "%u%%", s_alim.porcentaje_bat);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_BARRA);
+    u8g2_DrawStr(s_u8g2, x - 3 - u8g2_GetStrWidth(s_u8g2, txt), DISPLAY_BARRA_BASE_Y, txt);
 }
 
 /* avanza la animación de carga de vacío a lleno y vuelve a empezar */
-static void display_charge_advance(void)
+static void display_avanzar_carga(void)
 {
-    if (charge_step * DISPLAY_BAT_STEP_W >= DISPLAY_BAT_FILL_W) {
-        charge_step = 0;
+    if (s_paso_carga * DISPLAY_BAT_PASO_ANCHO >= DISPLAY_BAT_RELLENO_ANCHO) {
+        s_paso_carga = 0;
     } else {
-        charge_step++;
+        s_paso_carga++;
     }
 }
 
-static void display_draw_state_tag(void)
+static void display_dibujar_aviso(void)
 {
-    if (sys_state != SYSTEM_STATE_BAT_BAJA) {
+    if (s_estado_sistema != SISTEMA_BAT_BAJA) {
         return;
     }
 
-    const char *tag = "BAT BAJA";
-    u8g2_SetFont(u8g2, DISPLAY_FONT_BAR);
-    int16_t w = u8g2_GetStrWidth(u8g2, tag) + 6;
-    int16_t x = DISPLAY_TAG_X;
+    const char *aviso = "BAT BAJA";
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_BARRA);
+    int16_t w = u8g2_GetStrWidth(s_u8g2, aviso) + 6;
+    int16_t x = DISPLAY_AVISO_X;
 
-    u8g2_DrawBox(u8g2, x, 0, w, DISPLAY_BAR_SEP_Y);
-    u8g2_SetDrawColor(u8g2, 0);
-    u8g2_DrawStr(u8g2, x + 3, DISPLAY_BAR_BASE_Y, tag);
-    u8g2_SetDrawColor(u8g2, 1);
+    u8g2_DrawBox(s_u8g2, x, 0, w, DISPLAY_BARRA_SEP_Y);
+    u8g2_SetDrawColor(s_u8g2, 0);
+    u8g2_DrawStr(s_u8g2, x + 3, DISPLAY_BARRA_BASE_Y, aviso);
+    u8g2_SetDrawColor(s_u8g2, 1);
 }
 
-static void display_draw_tile(int16_t x, int16_t y, const char *label, const char *unit,
-                              bool valid, const char *fmt, float value)
+static void display_dibujar_celda(int16_t x, int16_t y, const char *etiqueta, const char *unidad,
+                              bool valida, const char *fmt, float valor)
 {
     char txt[12];
 
-    u8g2_SetFont(u8g2, DISPLAY_FONT_LABEL);
-    u8g2_DrawUTF8(u8g2, x + 3, y + DISPLAY_LABEL_DY, label);
-    u8g2_DrawUTF8(u8g2, x + DISPLAY_TILE_W - 3 - u8g2_GetUTF8Width(u8g2, unit), y + DISPLAY_LABEL_DY, unit);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_ETIQUETA);
+    u8g2_DrawUTF8(s_u8g2, x + 3, y + DISPLAY_ETIQUETA_DY, etiqueta);
+    u8g2_DrawUTF8(s_u8g2, x + DISPLAY_CELDA_ANCHO - 3 - u8g2_GetUTF8Width(s_u8g2, unidad), y + DISPLAY_ETIQUETA_DY, unidad);
 
-    if (valid) {
-        snprintf(txt, sizeof(txt), fmt, value);
+    if (valida) {
+        snprintf(txt, sizeof(txt), fmt, valor);
     } else {
         strcpy(txt, "--");
     }
-    u8g2_SetFont(u8g2, DISPLAY_FONT_VALUE);
-    display_text_centered(txt, x + DISPLAY_TILE_W / 2, y + DISPLAY_VALUE_DY);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_VALOR);
+    display_texto_centrado(txt, x + DISPLAY_CELDA_ANCHO / 2, y + DISPLAY_VALOR_DY);
 }
 
-static void display_draw_main(void)
+static void display_dibujar_principal(void)
 {
-    u8g2_ClearBuffer(u8g2);
+    u8g2_ClearBuffer(s_u8g2);
 
-    display_draw_wifi();
-    display_draw_state_tag();
-    display_draw_battery();
+    display_dibujar_wifi();
+    display_dibujar_aviso();
+    display_dibujar_bateria();
 
-    u8g2_DrawHLine(u8g2, 0, DISPLAY_BAR_SEP_Y, DISPLAY_W);
-    u8g2_DrawHLine(u8g2, 0, DISPLAY_TILE_SEP_Y, DISPLAY_W);
-    u8g2_DrawVLine(u8g2, DISPLAY_TILE_W - 1, DISPLAY_TILE_TOP_Y + 1, DISPLAY_H - DISPLAY_TILE_TOP_Y - 1);
+    u8g2_DrawHLine(s_u8g2, 0, DISPLAY_BARRA_SEP_Y, DISPLAY_ANCHO);
+    u8g2_DrawHLine(s_u8g2, 0, DISPLAY_CELDA_SEP_Y, DISPLAY_ANCHO);
+    u8g2_DrawVLine(s_u8g2, DISPLAY_CELDA_ANCHO - 1, DISPLAY_CELDA_SUP_Y + 1, DISPLAY_ALTO - DISPLAY_CELDA_SUP_Y - 1);
 
-    display_draw_tile(0, DISPLAY_TILE_TOP_Y, "pH", "", sensor.valid_ph, "%.2f", sensor.ph);
-    display_draw_tile(DISPLAY_TILE_W, DISPLAY_TILE_TOP_Y, "TEMP", "°C", sensor.valid_temp, "%.1f", sensor.temperatura_c);
-    display_draw_tile(0, DISPLAY_TILE_BOT_Y, "TDS", "ppm", sensor.valid_tds, "%.0f", sensor.tds_ppm);
-    display_draw_tile(DISPLAY_TILE_W, DISPLAY_TILE_BOT_Y, "TURB", "NTU", sensor.valid_ntu, "%.0f", sensor.turbidez_ntu);
+    display_dibujar_celda(0, DISPLAY_CELDA_SUP_Y, "pH", "", s_sensor.valida_ph, "%.2f", s_sensor.ph);
+    display_dibujar_celda(DISPLAY_CELDA_ANCHO, DISPLAY_CELDA_SUP_Y, "TEMP", "°C", s_sensor.valida_temp, "%.1f", s_sensor.temperatura_c);
+    display_dibujar_celda(0, DISPLAY_CELDA_INF_Y, "TDS", "ppm", s_sensor.valida_tds, "%.0f", s_sensor.tds_ppm);
+    display_dibujar_celda(DISPLAY_CELDA_ANCHO, DISPLAY_CELDA_INF_Y, "TURB", "NTU", s_sensor.valida_ntu, "%.0f", s_sensor.turbidez_ntu);
 
-    drv_oled_actualizar();
+    drv_oled_update();
 }
 
-static void display_draw_error(void)
+static void display_dibujar_error(void)
 {
-    const int16_t cx = DISPLAY_W / 2;
+    const int16_t cx = DISPLAY_ANCHO / 2;
 
-    u8g2_ClearBuffer(u8g2);
+    u8g2_ClearBuffer(s_u8g2);
 
-    u8g2_DrawTriangle(u8g2, cx, 2, cx - 13, 25, cx + 14, 25);
-    u8g2_SetDrawColor(u8g2, 0);
-    u8g2_DrawBox(u8g2, cx - 1, 9, 3, 9);
-    u8g2_DrawBox(u8g2, cx - 1, 20, 3, 3);
-    u8g2_SetDrawColor(u8g2, 1);
+    u8g2_DrawTriangle(s_u8g2, cx, 2, cx - 13, 25, cx + 14, 25);
+    u8g2_SetDrawColor(s_u8g2, 0);
+    u8g2_DrawBox(s_u8g2, cx - 1, 9, 3, 9);
+    u8g2_DrawBox(s_u8g2, cx - 1, 20, 3, 3);
+    u8g2_SetDrawColor(s_u8g2, 1);
 
-    u8g2_SetFont(u8g2, DISPLAY_FONT_TITLE);
-    display_text_centered("ERROR", cx, 43);
-    u8g2_SetFont(u8g2, DISPLAY_FONT_SMALL);
-    display_text_centered("Falla de lectura ADC", cx, 54);
-    display_text_centered("Revisar ADS1115", cx, 64);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_TITULO);
+    display_texto_centrado("ERROR", cx, 43);
+    u8g2_SetFont(s_u8g2, DISPLAY_FUENTE_CHICA);
+    display_texto_centrado("Falla de lectura ADC", cx, 54);
+    display_texto_centrado("Revisar ADS1115", cx, 64);
 
-    drv_oled_actualizar();
+    drv_oled_update();
 }
 
 /**
@@ -283,31 +283,31 @@ static void display_draw_error(void)
  */
 static bool display_recibir(QueueSetMemberHandle_t miembro)
 {
-    if (miembro == sensor_data_queue) {
-        if (xQueueReceive(sensor_data_queue, &sensor, 0) == pdTRUE) {
-            have_sensor = true;
+    if (miembro == g_queue_sensor_display) {
+        if (xQueueReceive(g_queue_sensor_display, &s_sensor, 0) == pdTRUE) {
+            s_hay_sensor = true;
             return true;
         }
-    } else if (miembro == power_event_display_queue) {
-        if (xQueueReceive(power_event_display_queue, &power, 0) == pdTRUE) {
-            have_power = true;
+    } else if (miembro == g_queue_alim_display) {
+        if (xQueueReceive(g_queue_alim_display, &s_alim, 0) == pdTRUE) {
+            s_hay_alim = true;
             return true;
         }
-    } else if (miembro == connect_event_queue) {
-        connect_event_t c;
-        if (xQueueReceive(connect_event_queue, &c, 0) == pdTRUE) {
-            bool changed = !have_conn || c.conectado != conn.conectado ||
-                           c.aprovisionando != conn.aprovisionando || c.senal != conn.senal;
-            conn = c;
-            have_conn = true;
-            return changed;
+    } else if (miembro == g_queue_conexion_display) {
+        msg_conexion_t c;
+        if (xQueueReceive(g_queue_conexion_display, &c, 0) == pdTRUE) {
+            bool cambio = !s_hay_conexion || c.conectado != s_conexion.conectado ||
+                           c.aprovisionando != s_conexion.aprovisionando || c.senal != s_conexion.senal;
+            s_conexion = c;
+            s_hay_conexion = true;
+            return cambio;
         }
-    } else if (miembro == system_state_display_queue) {
-        system_state_t st;
-        if (xQueueReceive(system_state_display_queue, &st, 0) == pdTRUE) {
-            bool changed = st != sys_state;
-            sys_state = st;
-            return changed;
+    } else if (miembro == g_queue_estado_display) {
+        sistema_estado_t st;
+        if (xQueueReceive(g_queue_estado_display, &st, 0) == pdTRUE) {
+            bool cambio = st != s_estado_sistema;
+            s_estado_sistema = st;
+            return cambio;
         }
     }
     return false;
@@ -318,64 +318,64 @@ static bool display_recibir(QueueSetMemberHandle_t miembro)
  */
 static TickType_t display_espera(void)
 {
-    if (state == DISPLAY_STATE_SIN_DATOS) {
-        return pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_STEP_MS);
+    if (s_estado == DISPLAY_SIN_DATOS) {
+        return pdMS_TO_TICKS(DISPLAY_INICIO_PASO_MS);
     }
-    if (state == DISPLAY_STATE_ACTUALIZAR && display_charging()) {
-        return pdMS_TO_TICKS(TASK_DISPLAY_CHARGE_STEP_MS);
+    if (s_estado == DISPLAY_ACTUALIZAR && display_cargando()) {
+        return pdMS_TO_TICKS(DISPLAY_CARGA_PASO_MS);
     }
     return portMAX_DELAY;
 }
 
-static void display_run(void)
+static void display_ejecutar(void)
 {
-    bool changed = display_recibir(xQueueSelectFromSet(display_queue_set, display_espera()));
+    bool cambio = display_recibir(xQueueSelectFromSet(g_set_display, display_espera()));
 
-    display_state_t prev = state;
-    if (sys_state == SYSTEM_STATE_ERROR) {
-        state = DISPLAY_STATE_ERROR;
-    } else if (have_sensor &&
-               xTaskGetTickCount() - splash_start >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_MIN_MS)) {
-        state = DISPLAY_STATE_ACTUALIZAR;
+    display_estado_t anterior = s_estado;
+    if (s_estado_sistema == SISTEMA_ERROR) {
+        s_estado = DISPLAY_ERROR;
+    } else if (s_hay_sensor &&
+               xTaskGetTickCount() - s_inicio >= pdMS_TO_TICKS(DISPLAY_INICIO_MIN_MS)) {
+        s_estado = DISPLAY_ACTUALIZAR;
     } else {
-        state = DISPLAY_STATE_SIN_DATOS;
+        s_estado = DISPLAY_SIN_DATOS;
     }
 
-    if (state == DISPLAY_STATE_SIN_DATOS) {
-        static uint8_t angle;
-        static TickType_t last_step;
-        TickType_t now = xTaskGetTickCount();
-        if (now - last_step >= pdMS_TO_TICKS(TASK_DISPLAY_SPLASH_STEP_MS)) {
-            last_step = now;
-            angle -= DISPLAY_SPINNER_INC;
-            display_draw_splash(angle);
+    if (s_estado == DISPLAY_SIN_DATOS) {
+        static uint8_t angulo;
+        static TickType_t ultimo_paso;
+        TickType_t ahora = xTaskGetTickCount();
+        if (ahora - ultimo_paso >= pdMS_TO_TICKS(DISPLAY_INICIO_PASO_MS)) {
+            ultimo_paso = ahora;
+            angulo -= DISPLAY_SPINNER_INC;
+            display_dibujar_inicio(angulo);
         }
         return;
     }
 
-    static TickType_t last_charge;
-    TickType_t now = xTaskGetTickCount();
-    if (!display_charging()) {
-        charge_step = 0;
-    } else if (now - last_charge >= pdMS_TO_TICKS(TASK_DISPLAY_CHARGE_STEP_MS)) {
-        last_charge = now;
-        display_charge_advance();
-        changed = true;
+    static TickType_t ultima_carga;
+    TickType_t ahora = xTaskGetTickCount();
+    if (!display_cargando()) {
+        s_paso_carga = 0;
+    } else if (ahora - ultima_carga >= pdMS_TO_TICKS(DISPLAY_CARGA_PASO_MS)) {
+        ultima_carga = ahora;
+        display_avanzar_carga();
+        cambio = true;
     }
 
-    if (!changed && state == prev) {
+    if (!cambio && s_estado == anterior) {
         return;
     }
 
-    switch (state) {
-        case DISPLAY_STATE_SIN_DATOS:
+    switch (s_estado) {
+        case DISPLAY_SIN_DATOS:
             break;
-        case DISPLAY_STATE_ACTUALIZAR:
-            display_draw_main();
+        case DISPLAY_ACTUALIZAR:
+            display_dibujar_principal();
             break;
-        case DISPLAY_STATE_ERROR:
-            if (prev != DISPLAY_STATE_ERROR) {
-                display_draw_error();
+        case DISPLAY_ERROR:
+            if (anterior != DISPLAY_ERROR) {
+                display_dibujar_error();
             }
             break;
     }
@@ -383,13 +383,13 @@ static void display_run(void)
 
 void task_display(void *pvParameters)
 {
-    if (!display_init()) {
-        system_reportar_salud(SALUD_BIT_FALLA_DISPLAY, true);
+    if (!display_iniciar()) {
+        sistema_estado_hw(SALUD_BIT_FALLA_DISPLAY, true);
         vTaskDelete(NULL);
         return;
     }
 
     while (1) {
-        display_run();
+        display_ejecutar();
     }
 }

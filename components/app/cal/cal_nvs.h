@@ -4,7 +4,7 @@
  *
  * Cada sensor tiene un registro (blob) con las constantes que se usan para medir y las
  * mediciones de las que salieron. Lo usan sensor_cal (temperatura, pH, TDS, turbidez) y
- * task_power (batería).
+ * task_alim (batería).
  */
 
 #ifndef CAL_NVS_H

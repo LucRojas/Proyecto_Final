@@ -15,25 +15,25 @@
  *        BUS I2C
  * ========================= */
 
-#define HW_I2C_PUERTO      0
+#define HW_I2C_PORT      0
 #define HW_GPIO_I2C_SDA    21
 #define HW_GPIO_I2C_SCL    22
-#define HW_I2C_FREC_HZ     400000 /* Fast Mode: lo admiten el ADS1115 y el SH1106 */
+#define HW_I2C_FREQ_HZ     400000 /* Fast Mode: lo admiten el ADS1115 y el SH1106 */
 
-#define HW_I2C_DIR_ADS1115 0x48   /* ADDR a GND (VDD: 0x49, SDA: 0x4A, SCL: 0x4B) */
-#define HW_I2C_DIR_OLED    0x3C   /* 7 bits (0x78 en la notación de 8 bits de u8g2) */
+#define HW_I2C_ADDR_ADS1115 0x48   /* ADDR a GND (VDD: 0x49, SDA: 0x4A, SCL: 0x4B) */
+#define HW_I2C_ADDR_OLED    0x3C   /* 7 bits (0x78 en la notación de 8 bits de u8g2) */
 
 /* =========================
  *     ADC ADS1115 (VDD = 3,3 V)
  * ========================= */
 
-#define HW_ADC_CANAL_TDS       0  /* AIN0: SEN0244 */
-#define HW_ADC_CANAL_PH        1  /* AIN1: PH-4502C, sin divisor */
-#define HW_ADC_CANAL_TURBIDEZ  2  /* AIN2: SEN0189 a 5 V, detrás del divisor 1/2 */
-#define HW_ADC_CANAL_BATERIA   3  /* AIN3: BAT+, detrás del divisor R12-R13 */
+#define HW_ADC_CH_TDS       0  /* AIN0: SEN0244 */
+#define HW_ADC_CH_PH        1  /* AIN1: PH-4502C, sin divisor */
+#define HW_ADC_CH_TURBIDITY  2  /* AIN2: SEN0189 a 5 V, detrás del divisor 1/2 */
+#define HW_ADC_CH_BATTERY   3  /* AIN3: BAT+, detrás del divisor R12-R13 */
 
-#define HW_DIVISOR_TURBIDEZ    2.0f /* V_sensor / V_AIN2 */
-#define HW_DIVISOR_BATERIA     2.0f /* V_BAT / V_AIN3 */
+#define HW_DIVIDER_TURBIDITY    2.0f /* V_sensor / V_AIN2 */
+#define HW_DIVIDER_BATTERY     2.0f /* V_BAT / V_AIN3 */
 
 /* =========================
  *       OTROS GPIO

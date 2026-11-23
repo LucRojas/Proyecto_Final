@@ -1,10 +1,10 @@
 /**
- * @file task_power.h
+ * @file task_alim.h
  * @brief Tarea de administración de la alimentación del equipo.
  */
 
-#ifndef TASK_POWER_H
-#define TASK_POWER_H
+#ifndef TASK_ALIM_H
+#define TASK_ALIM_H
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -19,10 +19,10 @@ extern "C" {
  * Supervisa el estado de la batería, procesa la información obtenida y
  * notifica eventos relevantes al sistema.
  */
-void task_power(void *pvParameters);
+void task_alim(void *pvParameters);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* TASK_POWER_H */
+#endif /* TASK_ALIM_H */

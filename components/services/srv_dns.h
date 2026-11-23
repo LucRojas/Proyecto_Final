@@ -28,10 +28,10 @@ extern "C" {
 /**
  * @brief Inicia la tarea del servidor DNS en el puerto UDP 53.
  *
- * @param ip_addr IP (en orden de red) con la que se responde a toda consulta.
+ * @param ip IP (en orden de red) con la que se responde a toda consulta.
  * @return ESP_OK si la tarea se creó, ESP_ERR_INVALID_STATE si ya estaba activa.
  */
-esp_err_t srv_dns_iniciar(uint32_t ip_addr);
+esp_err_t srv_dns_iniciar(uint32_t ip);
 
 /**
  * @brief Detiene la tarea del servidor DNS y libera el puerto.

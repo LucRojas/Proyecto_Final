@@ -1,10 +1,10 @@
 /**
  * @file sensor_cal.h
- * @brief Calibración de temperatura, pH, TDS y turbidez (la de batería está en task_power).
+ * @brief Calibración de temperatura, pH, TDS y turbidez (la de batería está en task_alim).
  *
  * task_sensor la alimenta una vez por ciclo con la lectura filtrada; el módulo atiende los
- * comandos de calib_cmd_queue, responde por calib_ack_queue y publica sus constantes por
- * calib_estado_sensor_queue.
+ * comandos de g_queue_calib_sensor, responde por g_queue_calib_ack y publica sus constantes por
+ * g_queue_calib_estado_sensor.
  */
 
 #ifndef SENSOR_CAL_H
@@ -54,7 +54,7 @@ typedef struct {
  */
 typedef struct {
     bool temp_ok;
-    float temp_raw_c; /* DS18B20 sin corregir */
+    float temp_cruda_c; /* DS18B20 sin corregir */
     float temp_c;     /* corregida: temperatura de la solución */
     bool ph_ok;
     float v_ph;       /* tensiones filtradas (V) */

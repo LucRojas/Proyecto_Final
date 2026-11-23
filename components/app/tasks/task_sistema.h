@@ -1,11 +1,11 @@
 /**
- * @file task_system.h
+ * @file task_sistema.h
  * @brief Supervisor: estado del sistema (ACTIVO/BAT_BAJA/ERROR), fallas de hardware y modo
  *        de alimentación.
  */
 
-#ifndef TASK_SYSTEM_H
-#define TASK_SYSTEM_H
+#ifndef TASK_SISTEMA_H
+#define TASK_SISTEMA_H
 
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
@@ -23,7 +23,7 @@ extern "C" {
  * batería (BAT_BAJA con histéresis), ajusta el bajo consumo según la fuente y publica el
  * estado a task_display y task_mqtt.
  */
-void task_system(void *pvParameters);
+void task_sistema(void *pvParameters);
 
 /**
  * @brief Informa el estado de un componente de hardware al supervisor.
@@ -34,10 +34,10 @@ void task_system(void *pvParameters);
  * @param bit   SALUD_BIT_FALLA_* (app_ipc.h).
  * @param falla true si el componente está en falla.
  */
-void system_reportar_salud(EventBits_t bit, bool falla);
+void sistema_estado_hw(EventBits_t bit, bool falla);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* TASK_SYSTEM_H */
+#endif /* TASK_SISTEMA_H */
