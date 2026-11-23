@@ -17,6 +17,7 @@
 #include "sensor_filter.h"
 #include "sensor_conv.h"
 #include "sensor_cal.h"
+#include "task_system.h"
 #include "drv_ads1115.h"
 #include "drv_ds18b20.h"
 #include "esp_log.h"
@@ -61,6 +62,7 @@ typedef struct {
 static sensor_state_t state;
 static sensor_data_t working;
 static drv_ds18b20_handle_t ds18b20_handle;
+static uint8_t ds18b20_fallas; /* lecturas fallidas seguidas */
 static TickType_t last_wake;
 
 static sensor_channel_t ch_ph   = { .channel = HW_ADC_CANAL_PH };
@@ -142,6 +144,10 @@ static void sensor_state_medir(void)
     sensor_acquire_channel(&ch_ph);
     sensor_acquire_channel(&ch_tds);
     sensor_acquire_channel(&ch_turb);
+
+    ds18b20_fallas = working.valid_temp ? 0 : (ds18b20_fallas < UINT8_MAX ? ds18b20_fallas + 1 : ds18b20_fallas);
+    system_reportar_salud(SALUD_BIT_FALLA_DS18B20, ds18b20_fallas >= SALUD_FALLAS_UMBRAL);
+    system_reportar_salud(SALUD_BIT_FALLA_ADC, drv_ads1115_fallas_consecutivas() >= SALUD_FALLAS_UMBRAL);
 
     state = SENSOR_STATE_PROCESAR;
 }

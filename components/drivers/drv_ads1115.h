@@ -81,4 +81,10 @@ esp_err_t drv_ads1115_init(void);
 esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
                                    int16_t *raw, float *voltage);
 
+/**
+ * @brief Lecturas fallidas consecutivas (de cualquier tarea); vuelve a 0 con la primera exitosa.
+ *        Lo usa el supervisor para distinguir un error aislado del bus de un ADC sin respuesta.
+ */
+uint32_t drv_ads1115_fallas_consecutivas(void);
+
 #endif /* DRV_ADS1115_H */

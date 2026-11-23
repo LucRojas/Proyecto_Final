@@ -18,6 +18,7 @@
 #include "msg_sensor.h"
 #include "msg_power.h"
 #include "msg_calib.h"
+#include "msg_sistema.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +44,10 @@ char *mqtt_json_calib_ack(const calib_ack_t *a);
  * Cualquiera de los dos estados puede ser NULL (todavía no recibido); NULL si ambos lo son.
  */
 char *mqtt_json_calib_estado(const calib_estado_sensor_t *sensor, const calib_estado_bat_t *bat);
+
+/** sistema: estado ("activo" | "bat_baja" | "error"), fuente ("externa" | "bateria") y
+ *  fallas de hardware activas ("adc", "ds18b20", "display"). */
+char *mqtt_json_sistema(const msg_sistema_t *m);
 
 /**
  * @brief Interpreta un comando de calibración.

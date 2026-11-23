@@ -27,6 +27,7 @@ static const char *TAG = "DRV_ADS1115";
 
 /* Serializa la secuencia configurar-esperar-leer entre tareas (el MUX es único). */
 static SemaphoreHandle_t xSemaphoreADS1115 = NULL;
+static uint32_t s_fallas_consecutivas = 0; /* lecturas fallidas seguidas, de cualquier tarea */
 
 /**
  * @brief Escribe un valor de 16 bits en un registro del ADS1115.
@@ -151,8 +152,13 @@ esp_err_t drv_ads1115_read_channel(uint8_t channel, uint16_t pga, float vref,
             *voltage = ((float)(*raw) * vref) / 32768.0f;
         }
     }
+    s_fallas_consecutivas = (ret == ESP_OK) ? 0 : s_fallas_consecutivas + 1;
 
     xSemaphoreGive(xSemaphoreADS1115);
     return ret;
 }
 
+uint32_t drv_ads1115_fallas_consecutivas(void)
+{
+    return s_fallas_consecutivas;
+}

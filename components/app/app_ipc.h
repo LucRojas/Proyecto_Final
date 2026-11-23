@@ -16,15 +16,6 @@
 extern "C" {
 #endif
 
-/**
- * @brief Estados posibles de la máquina de estados principal (task_system).
- */
-typedef enum {
-    SYSTEM_STATE_ACTIVO = 0,
-    SYSTEM_STATE_BAT_BAJA,
-    SYSTEM_STATE_ERROR,
-} system_state_t;
-
 #define SYSTEM_STATE_BIT_ACTIVO (1 << 0)
 #define SYSTEM_STATE_BIT_BAT_BAJA (1 << 1)
 #define SYSTEM_STATE_BIT_ERROR  (1 << 2)
@@ -40,6 +31,14 @@ typedef enum {
 
 /* Conectividad (task_connect): WiFi asociado y con IP. task_mqtt lo espera para arrancar. */
 #define CONNECT_BIT_WIFI      (1 << 9)
+
+/* Fallas de hardware: las reportan las tareas con system_reportar_salud() (task_system.h);
+ * se activan con SALUD_FALLAS_UMBRAL lecturas fallidas seguidas y se borran con una exitosa. */
+#define SALUD_BIT_FALLA_ADC     (1 << 10)
+#define SALUD_BIT_FALLA_DS18B20 (1 << 11)
+#define SALUD_BIT_FALLA_DISPLAY (1 << 12)
+#define SALUD_BIT_ALL           (SALUD_BIT_FALLA_ADC | SALUD_BIT_FALLA_DS18B20 | SALUD_BIT_FALLA_DISPLAY)
+#define SALUD_FALLAS_UMBRAL     3
 
 extern QueueHandle_t sensor_data_queue;
 extern QueueHandle_t power_event_queue;
@@ -57,6 +56,18 @@ extern QueueHandle_t power_event_display_queue;
 /* Estado del sistema (system_state_t) hacia task_display: buzón que escribe task_system. */
 extern QueueHandle_t system_state_display_queue;
 
+/* Estado y fallas (msg_sistema_t) hacia task_mqtt: buzón que escribe task_system. */
+extern QueueHandle_t system_state_mqtt_queue;
+
+/* Aviso de cambio en los bits de salud (el contenido no importa: el estado está en el event group). */
+extern QueueHandle_t system_salud_queue;
+
+#define SYSTEM_QUEUE_SET_LEN (APP_MAILBOX_LEN   /* power_event_queue */  \
+                            + APP_MAILBOX_LEN)  /* system_salud_queue */
+
+/* Conjunto de las colas que consume task_system. */
+extern QueueSetHandle_t system_queue_set;
+
 /* Buzón: cola de largo 1 que el productor actualiza con xQueueOverwrite (solo vale el último dato). */
 #define APP_MAILBOX_LEN 1
 #define CALIB_QUEUE_LEN 4
@@ -68,6 +79,7 @@ extern QueueHandle_t system_state_display_queue;
                           + CALIB_QUEUE_LEN   /* calib_ack_queue */           \
                           + APP_MAILBOX_LEN   /* calib_estado_sensor_queue */ \
                           + APP_MAILBOX_LEN   /* calib_estado_bat_queue */    \
+                          + APP_MAILBOX_LEN   /* system_state_mqtt_queue */   \
                           + BINARY_SEM_LEN)   /* semáforo de conexión de task_mqtt */
 
 extern QueueHandle_t calib_cmd_queue;     /* -> task_sensor */

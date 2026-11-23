@@ -26,6 +26,7 @@
  *   ca/agua01/cmd/calibracion/respuesta -> {sensor, action, point, estado:"esperando"}
  *                                          | {sensor, action, point, ok, value[, error][, datos del sensor]}
  *   ca/agua01/calibracion/estado        -> constantes y sesión abierta por sensor (QoS1, retenido)
+ *   ca/agua01/sistema                   -> {estado, alimentacion, fallas[]} (QoS1, retenido)
  *
  * Contrato completo: 04-LinuxEmbebido/calibracion/06_almacenamiento_y_contrato.md.
  *
@@ -39,6 +40,7 @@
 #include "msg_sensor.h"
 #include "msg_power.h"
 #include "msg_calib.h"
+#include "msg_sistema.h"
 #include "mqtt_json.h"
 
 #if !__has_include("mqtt_secretos.h")
@@ -62,6 +64,7 @@
 #define TOPIC_CALIB     "ca/" DEVICE_ID "/cmd/calibracion"
 #define TOPIC_CALIB_ACK "ca/" DEVICE_ID "/cmd/calibracion/respuesta"
 #define TOPIC_CALIB_EST "ca/" DEVICE_ID "/calibracion/estado"
+#define TOPIC_SISTEMA   "ca/" DEVICE_ID "/sistema"
 
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_ONLINE  "online"
@@ -77,6 +80,8 @@ static calib_estado_sensor_t s_estado_sensor;
 static calib_estado_bat_t s_estado_bat;
 static bool s_has_estado_sensor;
 static bool s_has_estado_bat;
+static msg_sistema_t s_sistema;
+static bool s_has_sistema;
 
 /**
  * @brief Carga la configuración del broker desde NVS, con valores por defecto.
@@ -123,6 +128,13 @@ static void mqtt_publicar_estado_calib(void)
     }
     mqtt_publicar(TOPIC_CALIB_EST, mqtt_json_calib_estado(s_has_estado_sensor ? &s_estado_sensor : NULL,
                                                           s_has_estado_bat ? &s_estado_bat : NULL), 1, 1);
+}
+
+static void mqtt_publicar_sistema(void)
+{
+    if (s_connected && s_has_sistema) {
+        mqtt_publicar(TOPIC_SISTEMA, mqtt_json_sistema(&s_sistema), 1, 1);
+    }
 }
 
 static void mqtt_reject_calib(const calib_cmd_t *cmd, calib_err_t err)
@@ -277,9 +289,16 @@ static void mqtt_run(void)
             s_has_estado_bat = true;
             mqtt_publicar_estado_calib();
         }
+    } else if (member == system_state_mqtt_queue) {
+        if (xQueueReceive(system_state_mqtt_queue, &s_sistema, 0) == pdTRUE) {
+            s_has_sistema = true;
+            mqtt_publicar_sistema();
+        }
     } else if (member == s_conn_sem) {
+        /* Al (re)conectar se vuelven a publicar los estados retenidos. */
         xSemaphoreTake(s_conn_sem, 0);
         mqtt_publicar_estado_calib();
+        mqtt_publicar_sistema();
     }
 }
 

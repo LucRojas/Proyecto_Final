@@ -349,6 +349,34 @@ char *mqtt_json_calib_estado(const calib_estado_sensor_t *e, const calib_estado_
     return json_a_texto(root);
 }
 
+char *mqtt_json_sistema(const msg_sistema_t *m)
+{
+    static const char *const ESTADOS[] = {
+        [SYSTEM_STATE_ACTIVO] = "activo",
+        [SYSTEM_STATE_BAT_BAJA] = "bat_baja",
+        [SYSTEM_STATE_ERROR] = "error",
+    };
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return NULL;
+    }
+    cJSON_AddStringToObject(root, "estado", (m->estado <= SYSTEM_STATE_ERROR) ? ESTADOS[m->estado] : "?");
+    cJSON_AddStringToObject(root, "alimentacion", m->alimentacion_externa ? "externa" : "bateria");
+    cJSON *fallas = cJSON_AddArrayToObject(root, "fallas");
+    if (fallas != NULL) {
+        if (m->falla_adc) {
+            cJSON_AddItemToArray(fallas, cJSON_CreateString("adc"));
+        }
+        if (m->falla_ds18b20) {
+            cJSON_AddItemToArray(fallas, cJSON_CreateString("ds18b20"));
+        }
+        if (m->falla_display) {
+            cJSON_AddItemToArray(fallas, cJSON_CreateString("display"));
+        }
+    }
+    return json_a_texto(root);
+}
+
 bool mqtt_json_parse_calib(const char *data, int len, calib_cmd_t *cmd, calib_err_t *err)
 {
     cJSON *root = cJSON_ParseWithLength(data, len);

@@ -32,6 +32,7 @@
 #include "hardware.h"
 #include "sensor_filter.h"
 #include "cal_nvs.h"
+#include "task_system.h"
 #include "drv_ads1115.h"
 #include "drv_power.h"
 #include "freertos/semphr.h"
@@ -289,6 +290,7 @@ static void power_measure(bool plug)
 {
     float v_ain = 0.0f;
     bool ok = power_read_vain(&v_ain) == ESP_OK;
+    system_reportar_salud(SALUD_BIT_FALLA_ADC, drv_ads1115_fallas_consecutivas() >= SALUD_FALLAS_UMBRAL);
 
     power_event_t evt = {0};
     evt.t_us = esp_timer_get_time();

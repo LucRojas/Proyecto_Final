@@ -9,6 +9,7 @@
 #include "msg_power.h"
 #include "msg_connect.h"
 #include "msg_calib.h"
+#include "msg_sistema.h"
 #include "freertos/task.h"
 #include "drv_i2c.h"
 #include "drv_ads1115.h"
@@ -48,6 +49,8 @@ QueueHandle_t sensor_data_mqtt_queue;
 QueueHandle_t power_event_mqtt_queue;
 QueueHandle_t power_event_display_queue;
 QueueHandle_t system_state_display_queue;
+QueueHandle_t system_state_mqtt_queue;
+QueueHandle_t system_salud_queue;
 
 QueueHandle_t calib_cmd_queue;
 QueueHandle_t calib_bat_queue;
@@ -57,6 +60,7 @@ QueueHandle_t calib_estado_bat_queue;
 
 QueueSetHandle_t mqtt_queue_set;
 QueueSetHandle_t display_queue_set;
+QueueSetHandle_t system_queue_set;
 
 static void app_nvs_init(void)
 {
@@ -116,6 +120,8 @@ void app_init(void)
     power_event_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_mqtt_queue");
     power_event_display_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(power_event_t), "power_event_display_queue");
     system_state_display_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(system_state_t), "system_state_display_queue");
+    system_state_mqtt_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(msg_sistema_t), "system_state_mqtt_queue");
+    system_salud_queue = app_queue_create(APP_MAILBOX_LEN, sizeof(uint8_t), "system_salud_queue");
 
     calib_cmd_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_cmd_queue");
     calib_bat_queue = app_queue_create(CALIB_QUEUE_LEN, sizeof(calib_cmd_t), "calib_bat_queue");
@@ -130,7 +136,8 @@ void app_init(void)
                 xQueueAddToSet(power_event_mqtt_queue, mqtt_queue_set) == pdPASS &&
                 xQueueAddToSet(calib_ack_queue, mqtt_queue_set) == pdPASS &&
                 xQueueAddToSet(calib_estado_sensor_queue, mqtt_queue_set) == pdPASS &&
-                xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set) == pdPASS,
+                xQueueAddToSet(calib_estado_bat_queue, mqtt_queue_set) == pdPASS &&
+                xQueueAddToSet(system_state_mqtt_queue, mqtt_queue_set) == pdPASS,
                 "mqtt_queue_set (miembros)");
 
     display_queue_set = xQueueCreateSet(DISPLAY_QUEUE_SET_LEN);
@@ -140,6 +147,12 @@ void app_init(void)
                 xQueueAddToSet(connect_event_queue, display_queue_set) == pdPASS &&
                 xQueueAddToSet(system_state_display_queue, display_queue_set) == pdPASS,
                 "display_queue_set (miembros)");
+
+    system_queue_set = xQueueCreateSet(SYSTEM_QUEUE_SET_LEN);
+    app_require(system_queue_set != NULL, "system_queue_set");
+    app_require(xQueueAddToSet(power_event_queue, system_queue_set) == pdPASS &&
+                xQueueAddToSet(system_salud_queue, system_queue_set) == pdPASS,
+                "system_queue_set (miembros)");
 
     app_task_create(task_system, "task_system", TASK_SYSTEM_STACK, TASK_SYSTEM_PRIO);
     app_task_create(task_sensor, "task_sensor", TASK_SENSOR_STACK, TASK_SENSOR_PRIO);

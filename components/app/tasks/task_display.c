@@ -12,6 +12,8 @@
 #include "msg_sensor.h"
 #include "msg_power.h"
 #include "msg_connect.h"
+#include "msg_sistema.h"
+#include "task_system.h"
 #include "drv_oled.h"
 #include "u8g2.h"
 #include "esp_log.h"
@@ -382,6 +384,7 @@ static void display_run(void)
 void task_display(void *pvParameters)
 {
     if (!display_init()) {
+        system_reportar_salud(SALUD_BIT_FALLA_DISPLAY, true);
         vTaskDelete(NULL);
         return;
     }
