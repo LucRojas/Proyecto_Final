@@ -1,0 +1,26 @@
+menu "Medidor de calidad de agua"
+
+    config DISPOSITIVO_ID
+        string "Identificador del equipo"
+        default "agua01"
+        help
+            Client id MQTT y segmento de los tópicos (ca/<id>/...).
+
+    config MQTT_URI_BROKER
+        string "URI del broker MQTT"
+        default "mqtt://wq-server.local:1883"
+        help
+            Broker por defecto. Se puede sobreescribir en la NVS (namespace "mqtt_cfg", clave "uri").
+            Las credenciales están en components/app/mqtt_secretos.h.
+
+    config AP_SSID
+        string "SSID del AP de aprovisionamiento"
+        default "ESP32-Setup"
+
+    config AP_CLAVE
+        string "Clave del AP de aprovisionamiento"
+        default "esp32setup"
+        help
+            WPA2: entre 8 y 63 caracteres.
+
+endmenu
