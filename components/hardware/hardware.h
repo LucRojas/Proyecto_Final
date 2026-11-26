@@ -24,7 +24,7 @@
 /* --- ADS1115 (VDD = 3,3 V, entrada máxima 3,6 V) --- */
 
 #define HW_ADC_CH_TDS       0 /* AIN0: SEN0244 */
-#define HW_ADC_CH_PH        1 /* AIN1: PH-4502C a 5 V, sin divisor */
+#define HW_ADC_CH_PH        1 /* AIN1: PH-4502C a 5 V, detrás del divisor 10k/22k */
 #define HW_ADC_CH_TURBIDITY 2 /* AIN2: SEN0189 a 5 V, detrás del divisor 1/2 */
 #define HW_ADC_CH_BATTERY   3 /* AIN3: BAT+, detrás del divisor R12-R13 */
 

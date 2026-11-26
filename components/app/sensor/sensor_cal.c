@@ -41,13 +41,13 @@
 #define TEMP_CAL_ESTAB_BANDA_C     0.125f /* 2 pasos del DS18B20 a 12 bits */
 
 /* pH */
-#define PH_CAL_V7_TOL           0.15f
+#define PH_CAL_V7_TOL           0.15f /* ~±73 mV en el electrodo */
 #define PH_CAL_PEND_MIN_PCT     85.0f
 #define PH_CAL_PEND_MAX_PCT     105.0f
 #define PH_CAL_SIMETRIA_MIN     0.85f
 #define PH_CAL_SIMETRIA_MAX     1.15f
-#define PH_CAL_VENTANA_BUFFER_V 0.25f /* alrededor de la tensión nominal de cada buffer */
-#define PH_CAL_ESTAB_BANDA_V    0.002f
+#define PH_CAL_VENTANA_BUFFER_V 0.15f /* alrededor de la tensión nominal de cada buffer */
+#define PH_CAL_ESTAB_BANDA_V    0.0015f
 
 /* Temperatura admitida de las soluciones de calibración (pH, TDS, turbidez) */
 #define SOL_CAL_T_MIN_C 22.0f
@@ -63,7 +63,7 @@
 #define TDS_CAL_ESTAB_BANDA_V 0.005f
 
 /* Turbidez (tensiones en la salida del módulo) */
-#define TURB_V_LIMPIA_MIN      3.9f
+#define TURB_V_LIMPIA_MIN      3.3f
 #define TURB_V_LIMPIA_MAX      4.5f
 #define TURB_CAL_ESTAB_BANDA_V 0.002f /* en la salida del módulo */
 
@@ -361,7 +361,10 @@ static calib_error_t cal_ph_punto(calib_punto_t punto, float v, float t, calib_a
     if (!en_rango(t, SOL_CAL_T_MIN_C, SOL_CAL_T_MAX_C)) {
         return CALIB_ERR_TEMP_RANGO;
     }
-    float v_nominal = PH_V7_FABRICA + PH_PENDIENTE_FABRICA * (PH_BUFFERS[idx] - 7.0f);
+    bool hay_v7 = s_sesion.abierta && s_sesion.sensor == CALIB_SENSOR_PH &&
+                  (s_sesion.puntos & CALIB_PUNTO_BIT(CALIB_PUNTO_PH_7)) && punto != CALIB_PUNTO_PH_7;
+    float v7_ref = hay_v7 ? s_sesion.ph_v[1] : PH_V7_FABRICA;
+    float v_nominal = v7_ref + PH_PENDIENTE_FABRICA * (PH_BUFFERS[idx] - 7.0f);
     if (fabsf(v - v_nominal) > PH_CAL_VENTANA_BUFFER_V) {
         return CALIB_ERR_NO_CORRESPONDE;
     }

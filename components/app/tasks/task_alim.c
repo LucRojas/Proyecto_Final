@@ -7,7 +7,7 @@
  * 4,00 V. VCC_DET se atiende por interrupción, que también despierta del light-sleep.
  * El pin CHRG del TP4056 no está cableado: alim_externa indica fuente, no carga.
  *
- * Calibración, sin batería: se aplica una tensión conocida en BAT+ y k = V_ref / V_medida.
+ * Calibración, sin batería: VCC/2 puenteado en AIN3, V_ref = 2 * V_AIN3 medida y k = V_ref / V_medida.
  * Procedimiento: 04-LinuxEmbebido/calibracion/05_bateria.md.
  *
  * @author Luciano Rojas
@@ -52,8 +52,8 @@
 #define BAT_CAL_MAX           1.05f
 #define BAT_CAL_REF_V_MIN     3.0f
 #define BAT_CAL_REF_V_MAX     6.0f
-#define BAT_CAL_RAFAGAS       3
-#define BAT_CAL_ESTAB_BANDA_V 0.003f /* max - min entre ráfagas, en AIN3 */
+#define BAT_CAL_RAFAGAS       10     /* ~6,5 s: promedia la oscilación del TP4056 sin batería */
+#define BAT_CAL_ESTAB_BANDA_V 0.030f /* max - min entre ráfagas, en AIN3: puente suelto o mal contacto */
 #define BAT_NVS_CLAVE         "bat"
 
 #define ALIM_SET_LEN (BINARY_SEM_LEN /* s_sem_vcc */ + CALIB_QUEUE_LEN /* g_queue_calib_bat */)
@@ -122,25 +122,29 @@ static void alim_iniciar(void)
     }
 }
 
-/* Tensión en AIN3, sin divisor ni calibración. */
-static esp_err_t alim_leer_vain(float *v_ain)
+/* Media recortada de BAT_MUESTRAS lecturas de AIN3, sin divisor ni calibración. */
+static esp_err_t alim_muestrear_vain(float *v_ain)
 {
-    drv_power_charger_enable(false);
-    vTaskDelay(pdMS_TO_TICKS(BAT_ASENTAMIENTO_MS));
-
     float muestras[BAT_MUESTRAS];
     esp_err_t ret = ESP_OK;
     for (int i = 0; i < BAT_MUESTRAS && ret == ESP_OK; i++) {
         int16_t raw = 0;
         ret = drv_ads1115_read_channel(HW_ADC_CH_BATTERY, ALIM_ADC_PGA, ALIM_ADC_VREF, &raw, &muestras[i]);
     }
-
-    /* Se vuelve a leer VCC_DET: la fuente pudo cambiar durante la medición. */
-    drv_power_charger_enable(drv_power_vcc_present());
-
     if (ret == ESP_OK) {
         *v_ain = sensor_filtro_media_recortada(muestras, BAT_MUESTRAS, BAT_RECORTE);
     }
+    return ret;
+}
+
+/* Tensión en AIN3 en vacío: cargador apagado durante la medición. */
+static esp_err_t alim_leer_vain(float *v_ain)
+{
+    drv_power_charger_enable(false);
+    vTaskDelay(pdMS_TO_TICKS(BAT_ASENTAMIENTO_MS));
+    esp_err_t ret = alim_muestrear_vain(v_ain);
+    /* Se vuelve a leer VCC_DET: la fuente pudo cambiar durante la medición. */
+    drv_power_charger_enable(drv_power_vcc_present());
     return ret;
 }
 
@@ -168,14 +172,16 @@ static void alim_enviar_estado(void)
     xQueueOverwrite(g_queue_calib_estado_bat, &e);
 }
 
-/* Promedio de BAT_CAL_RAFAGAS mediciones en vacío, que no pueden diferir más que la banda.
- * Si difieren, probablemente quedó la batería conectada o la fuente tiene ripple. */
+/* Promedio de BAT_CAL_RAFAGAS ráfagas separadas BAT_ASENTAMIENTO_MS, como el promedio que muestra
+ * el multímetro. Sin batería, BAT+ lo maneja el TP4056 (oscila) y arrastra el nodo AIN3 por el
+ * divisor: el cargador no se toca, así el ADC mide el mismo estado que el multímetro. */
 static calib_error_t alim_cal_medir(float *v_bat)
 {
     float suma = 0.0f, min = 0.0f, max = 0.0f;
     for (int i = 0; i < BAT_CAL_RAFAGAS; i++) {
         float v_ain = 0.0f;
-        if (alim_leer_vain(&v_ain) != ESP_OK || v_ain <= 0.0f) {
+        vTaskDelay(pdMS_TO_TICKS(BAT_ASENTAMIENTO_MS));
+        if (alim_muestrear_vain(&v_ain) != ESP_OK || v_ain <= 0.0f) {
             return CALIB_ERR_LECTURA;
         }
         if (i == 0 || v_ain < min) {
@@ -187,9 +193,10 @@ static calib_error_t alim_cal_medir(float *v_bat)
         suma += v_ain;
     }
     *v_bat = (suma / BAT_CAL_RAFAGAS) * HW_DIVIDER_BATTERY;
+    ESP_LOGI(TAG, "Calibracion bateria: AIN3 media %.4f V, max - min %.4f V en %d rafagas",
+             suma / BAT_CAL_RAFAGAS, max - min, BAT_CAL_RAFAGAS);
     if (max - min > BAT_CAL_ESTAB_BANDA_V) {
-        ESP_LOGW(TAG,
-                 "Calibracion bateria inestable: %.4f V en AIN3 (bateria conectada o fuente con ripple?)",
+        ESP_LOGW(TAG, "Calibracion bateria inestable: %.4f V en AIN3 (puente suelto o mal contacto?)",
                  max - min);
         return CALIB_ERR_INESTABLE;
     }

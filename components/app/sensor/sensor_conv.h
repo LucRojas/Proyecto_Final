@@ -15,9 +15,9 @@
 #define SENSOR_TEMP_REF_C 25.0f
 #define KELVIN_OFFSET     273.15f
 
-/* PH-4502C: trimpot de offset en 1,65 V con el BNC en cortocircuito. */
-#define PH_V7_FABRICA        1.65f
-#define PH_PENDIENTE_FABRICA (-0.177f) /* V/pH a 25 °C; también es la referencia del % de pendiente */
+/* PH-4502C con divisor 10k/22k (k = 0,6875):  offset con el BNC en cortocircuito, ~1,70 V en AIN1. */
+#define PH_V7_FABRICA        1.70f
+#define PH_PENDIENTE_FABRICA (-0.1217f) /* V/pH a 25 °C (-0,177 * k); también es la referencia del % */
 
 /* SEN0244 (librería GravityTDS) */
 #define TDS_COEF_TEMP    0.02f /* 2 %/°C */

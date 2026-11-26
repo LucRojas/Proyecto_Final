@@ -59,7 +59,7 @@ typedef struct {
 
 static sensor_estado_t s_estado;
 static msg_sensor_t s_medicion;
-static drv_ds18b20_handle_t s_ds18b20;
+static bool s_ds18b20_ok;
 static uint8_t s_ds18b20_fallas; /* seguidas */
 static TickType_t s_ultimo_despertar;
 
@@ -98,14 +98,10 @@ static void sensor_iniciar(void)
 {
     s_estado = SENSOR_ESPERAR;
 
-    drv_ds18b20_config_t config = {
-        .gpio_pin = HW_GPIO_DS18B20,
-        .resolution = SENSOR_DS18B20_RESOLUCION,
-    };
-    esp_err_t ret = drv_ds18b20_init(&config, &s_ds18b20);
-    if (ret != ESP_OK) {
+    esp_err_t ret = drv_ds18b20_init(SENSOR_DS18B20_RESOLUCION);
+    s_ds18b20_ok = (ret == ESP_OK);
+    if (!s_ds18b20_ok) {
         ESP_LOGE(TAG, "Error al inicializar DS18B20: %s", esp_err_to_name(ret));
-        s_ds18b20 = NULL;
     }
 
     sensor_cal_iniciar();
@@ -134,7 +130,7 @@ static void sensor_estado_medir(void)
 {
     s_medicion.t_us = esp_timer_get_time();
     s_medicion.valida_temp =
-        (s_ds18b20 != NULL) && (drv_ds18b20_read_temperature(s_ds18b20, &s_medicion.temp_cruda_c) == ESP_OK);
+        s_ds18b20_ok && (drv_ds18b20_read_temperature(&s_medicion.temp_cruda_c) == ESP_OK);
     if (s_medicion.valida_temp) {
         const cal_temp_t *cal = sensor_cal_temp();
         s_medicion.temperatura_c =
