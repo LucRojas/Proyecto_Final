@@ -259,8 +259,9 @@ static void display_dibujar_principal(void)
     display_dibujar_celda(0, DISPLAY_CELDA_SUP_Y, "pH", "", s_sensor.valida_ph, "%.2f", s_sensor.ph);
     display_dibujar_celda(DISPLAY_CELDA_ANCHO, DISPLAY_CELDA_SUP_Y, "TEMP", "°C", s_sensor.valida_temp,
                           "%.1f", s_sensor.temperatura_c);
-    display_dibujar_celda(0, DISPLAY_CELDA_INF_Y, "TDS", "ppm", s_sensor.valida_tds, "%.0f",
-                          s_sensor.tds_ppm);
+    /* Saturado: el valor es un mínimo. La fuente del valor es sólo numérica, el ">" va en la etiqueta */
+    display_dibujar_celda(0, DISPLAY_CELDA_INF_Y, s_sensor.tds_saturado ? "TDS >" : "TDS", "ppm",
+                          s_sensor.valida_tds, "%.0f", s_sensor.tds_ppm);
     display_dibujar_celda(DISPLAY_CELDA_ANCHO, DISPLAY_CELDA_INF_Y, "TURB", "NTU", s_sensor.valida_ntu,
                           "%.0f", s_sensor.turbidez_ntu);
 

@@ -4,7 +4,8 @@
  *
  * La batería se mide cada 10 s con el cargador apagado (en vacío): se espera 650 ms a que se
  * descarguen las capacidades y se toma una media recortada. El % es lineal entre 3,00 V y
- * 4,00 V. VCC_DET se atiende por interrupción, que también despierta del light-sleep.
+ * 4,00 V. Para que no oscile, la tensión pasa por un pasabajos de primer orden y el % por un
+ * trinquete: a batería sólo baja y con fuente externa sólo sube. VCC_DET se atiende por interrupción, que también despierta del light-sleep.
  * El pin CHRG del TP4056 no está cableado: alim_externa indica fuente, no carga.
  *
  * Calibración, sin batería: VCC/2 puenteado en AIN3, V_ref = 2 * V_AIN3 medida y k = V_ref / V_medida.
@@ -30,6 +31,7 @@
 #include "esp_log.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #define ALIM_ADC_PGA  ADS1115_PGA_4_096V
 #define ALIM_ADC_VREF 4.096f
@@ -43,6 +45,13 @@
 /* Fuera de este rango no hay una celda conectada. */
 #define BAT_V_MAX_PRESENTE 4.35f
 #define BAT_V_MIN_PRESENTE 2.50f
+
+#define BAT_TAU_S 60.0f
+
+/* Trinquete: una diferencia contra el sentido permitido que dura BAT_RESYNC_LECTURAS
+ * mediciones seguidas es real (lectura inicial con un transitorio, cambio de celda). */
+#define BAT_RESYNC_PCT      10
+#define BAT_RESYNC_LECTURAS 3
 
 #define BAT_V_LLENA 4.00f
 #define BAT_V_VACIA 3.00f
@@ -74,6 +83,11 @@ static QueueSetHandle_t s_set;
 static bool s_alim_externa;
 static TickType_t s_ultima_medicion;
 
+static sensor_filtro_pasabajos_t s_filtro_bat;
+static uint8_t s_pct;
+static bool s_pct_iniciado;
+static uint8_t s_resync_cuenta;
+
 static uint8_t bat_porcentaje(float v)
 {
     if (v >= BAT_V_LLENA) {
@@ -84,6 +98,34 @@ static uint8_t bat_porcentaje(float v)
     }
     float pct = 100.0f * (v - BAT_V_VACIA) / (BAT_V_LLENA - BAT_V_VACIA);
     return (uint8_t)(pct + 0.5f);
+}
+
+/* Con fuente externa sólo sube, a batería sólo baja. */
+static uint8_t bat_trinquete(uint8_t pct, bool fuente_externa)
+{
+    if (!s_pct_iniciado) {
+        s_pct = pct;
+        s_pct_iniciado = true;
+        s_resync_cuenta = 0;
+    } else if (fuente_externa ? pct > s_pct : pct < s_pct) {
+        s_pct = pct;
+        s_resync_cuenta = 0;
+    } else if (abs((int)pct - (int)s_pct) >= BAT_RESYNC_PCT) {
+        if (++s_resync_cuenta >= BAT_RESYNC_LECTURAS) {
+            ESP_LOGW(TAG, "Bateria: resincronizacion %u%% -> %u%%", s_pct, pct);
+            s_pct = pct;
+            s_resync_cuenta = 0;
+        }
+    } else {
+        s_resync_cuenta = 0;
+    }
+    return s_pct;
+}
+
+static void bat_reiniciar_filtros(void)
+{
+    sensor_filtro_pasabajos_reiniciar(&s_filtro_bat);
+    s_pct_iniciado = false;
 }
 
 static void alim_medir(bool fuente_externa);
@@ -107,6 +149,8 @@ static void alim_iniciar(void)
     if (drv_power_vcc_irq_start(alim_vcc_isr_cb) != ESP_OK) {
         ESP_LOGE(TAG, "No se pudo instalar la interrupcion de VCC_DET");
     }
+
+    s_filtro_bat.alfa = 1.0f - expf(-(BAT_PERIODO_MS / 1000.0f) / BAT_TAU_S);
 
     cal_nvs_cargar(&s_cal_bat_reg, 1);
     alim_enviar_estado();
@@ -282,16 +326,23 @@ static void alim_medir(bool fuente_externa)
     msg_alim_t evt = { 0 };
     evt.t_us = esp_timer_get_time();
     evt.valida = ok;
-    if (ok) {
-        evt.tension_bat_v = v_ain * HW_DIVIDER_BATTERY * s_cal_bat.factor_k;
+    float v_bat = ok ? v_ain * HW_DIVIDER_BATTERY * s_cal_bat.factor_k : 0.0f;
+    /* La presencia se decide con la lectura sin filtrar: sacar la celda se ve en el momento. */
+    evt.bat_presente = ok && (v_bat >= BAT_V_MIN_PRESENTE) && (v_bat <= BAT_V_MAX_PRESENTE);
+    if (evt.bat_presente) {
+        evt.tension_bat_v = sensor_filtro_pasabajos_actualizar(&s_filtro_bat, v_bat);
+        evt.porcentaje_bat = bat_trinquete(bat_porcentaje(evt.tension_bat_v), fuente_externa);
+    } else {
+        evt.tension_bat_v = v_bat;
+        /* Una falla del ADC no reinicia: la próxima lectura válida sigue desde donde estaba. */
+        if (ok) {
+            bat_reiniciar_filtros();
+        }
     }
-    evt.bat_presente =
-        ok && (evt.tension_bat_v >= BAT_V_MIN_PRESENTE) && (evt.tension_bat_v <= BAT_V_MAX_PRESENTE);
-    evt.porcentaje_bat = evt.bat_presente ? bat_porcentaje(evt.tension_bat_v) : 0;
     evt.alim_externa = fuente_externa;
 
-    ESP_LOGI(TAG, "Bateria: %.3f V | %u%% | charging=%d | present=%d | valid=%d", evt.tension_bat_v,
-             evt.porcentaje_bat, evt.alim_externa, evt.bat_presente, evt.valida);
+    ESP_LOGI(TAG, "Bateria: %.3f V (%.3f V filtrada) | %u%% | charging=%d | present=%d | valid=%d", v_bat,
+             evt.tension_bat_v, evt.porcentaje_bat, evt.alim_externa, evt.bat_presente, evt.valida);
 
     xQueueOverwrite(g_queue_alim_sistema, &evt);
     if (g_queue_alim_mqtt != NULL) {
